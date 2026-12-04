@@ -1,4 +1,4 @@
-import { FormEvent, useState, useRef } from "react";
+import { FormEvent, useState, useRef, useEffect } from "react";
 import { LoadingSpinner } from "@/components/ui/spinner";
 import { normalizeClassName, isValidClassName } from "./lib/utils";
 import { useMutation, useQuery } from "convex/react";
@@ -37,12 +37,29 @@ export default function ViolationReportForm({ showAIModal = true, isDarkMode }: 
   const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const studentSuggestions = useQuery(api.users.searchStudents, studentSearch ? { q: studentSearch } : "skip");
+  const [debouncedStudentSearch, setDebouncedStudentSearch] = useState("");
+  useEffect(() => {
+    const trimmed = studentSearch.trim();
+    if (selectedStudent || trimmed.length < 2) {
+      setDebouncedStudentSearch("");
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setDebouncedStudentSearch(trimmed);
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [studentSearch, selectedStudent]);
+
+  const studentSuggestions = useQuery(
+    api.users.searchStudents,
+    targetType === "student" && !selectedStudent && debouncedStudentSearch.length >= 2
+      ? { q: debouncedStudentSearch }
+      : "skip"
+  );
 
   const generateUploadUrl = useMutation(api.violations.generateUploadUrl);
   const generateR2UploadUrl = useMutation(api.r2.generateR2UploadUrl);
   const reportViolation = useMutation(api.violations.reportViolation);
-  const addReportingPoints = useMutation(api.reportingPoints.addReportingPoints);
 
   const resetForm = () => {
     setTargetType("class");
@@ -144,12 +161,7 @@ export default function ViolationReportForm({ showAIModal = true, isDarkMode }: 
         details: details || "",
         evidenceR2Keys,
       });
-      
-      // Add reporting points (10 points per successful report)
-      await addReportingPoints({
-        points: 10,
-      });
-      
+
       toast.success("Báo cáo vi phạm thành công! (+10 điểm báo cáo)");
       resetForm();
     } catch (error) {
@@ -211,7 +223,7 @@ export default function ViolationReportForm({ showAIModal = true, isDarkMode }: 
               disabled={isSubmitting}
               required
             />
-            {studentSearch.trim() && studentSuggestions === undefined && !selectedStudent && (
+            {debouncedStudentSearch.length >= 2 && studentSuggestions === undefined && !selectedStudent && (
               <div className={`absolute z-10 w-full mt-1 glass-card-subtle ${isDarkMode ? 'bg-slate-800/90 border-slate-700' : ''}`}>
                 <div className={`px-3 py-3 text-center ${isDarkMode ? 'text-slate-400' : 'text-slate-600'}`}>
                   <div className="form-loading-spinner mx-auto mb-2"></div>
@@ -219,7 +231,7 @@ export default function ViolationReportForm({ showAIModal = true, isDarkMode }: 
                 </div>
               </div>
             )}
-            {studentSuggestions && studentSuggestions.length > 0 && !selectedStudent && (
+            {debouncedStudentSearch.length >= 2 && studentSuggestions && studentSuggestions.length > 0 && !selectedStudent && (
               <div className={`absolute z-10 w-full mt-1 glass-card-subtle ${isDarkMode ? 'bg-slate-800/90 border-slate-700' : ''}`}>
                 <ul className="py-1">
                   {(studentSuggestions as any[]).map((s, idx) => (
@@ -234,7 +246,7 @@ export default function ViolationReportForm({ showAIModal = true, isDarkMode }: 
                 </ul>
               </div>
             )}
-            {studentSuggestions && studentSuggestions.length === 0 && studentSearch.trim() && !selectedStudent && (
+            {debouncedStudentSearch.length >= 2 && studentSuggestions && studentSuggestions.length === 0 && !selectedStudent && (
               <div className={`absolute z-10 w-full mt-1 glass-card-subtle ${isDarkMode ? 'bg-slate-800/90 border-slate-700' : ''}`}>
                 <div className={`px-3 py-2 text-center text-sm ${isDarkMode ? 'text-slate-400' : 'text-slate-600'}`}>
                   Không tìm thấy học sinh

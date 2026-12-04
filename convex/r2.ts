@@ -3,25 +3,37 @@ import { mutation, query } from "./_generated/server";
 import { S3Client, PutObjectCommand, GetObjectCommand } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 
-// R2 configuration
-const R2_ACCOUNT_ID = process.env.R2_ACCOUNT_ID;
-const R2_ACCESS_KEY_ID = process.env.R2_ACCESS_KEY_ID;
-const R2_SECRET_ACCESS_KEY = process.env.R2_SECRET_ACCESS_KEY;
-const R2_BUCKET_NAME = process.env.R2_BUCKET_NAME;
-const R2_PUBLIC_URL = process.env.R2_PUBLIC_URL; // Your R2 public URL
+// R2 configuration (lazy-initialized so lightweight queries like getR2PublicUrl avoid instantiating S3Client)
+let cachedS3Client: S3Client | null = null;
 
-if (!R2_ACCOUNT_ID || !R2_ACCESS_KEY_ID || !R2_SECRET_ACCESS_KEY || !R2_BUCKET_NAME || !R2_PUBLIC_URL) {
-  throw new Error("Missing R2 environment variables");
+function getR2BucketName(): string {
+  const bucket = process.env.R2_BUCKET_NAME;
+  if (!bucket) {
+    throw new Error("Missing R2_BUCKET_NAME environment variable");
+  }
+  return bucket;
 }
 
-const s3Client = new S3Client({
-  region: "auto",
-  endpoint: `https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com`,
-  credentials: {
-    accessKeyId: R2_ACCESS_KEY_ID,
-    secretAccessKey: R2_SECRET_ACCESS_KEY,
-  },
-});
+function getS3Client(): S3Client {
+  if (cachedS3Client) return cachedS3Client;
+  const accountId = process.env.R2_ACCOUNT_ID;
+  const accessKeyId = process.env.R2_ACCESS_KEY_ID;
+  const secretAccessKey = process.env.R2_SECRET_ACCESS_KEY;
+
+  if (!accountId || !accessKeyId || !secretAccessKey || !process.env.R2_BUCKET_NAME) {
+    throw new Error("Missing R2 environment variables");
+  }
+
+  cachedS3Client = new S3Client({
+    region: "auto",
+    endpoint: `https://${accountId}.r2.cloudflarestorage.com`,
+    credentials: {
+      accessKeyId,
+      secretAccessKey,
+    },
+  });
+  return cachedS3Client;
+}
 
 // Generate a presigned URL for uploading to R2
 export const generateR2UploadUrl = mutation({
@@ -33,13 +45,13 @@ export const generateR2UploadUrl = mutation({
     const key = `evidence/${Date.now()}-${args.fileName}`;
     
     const command = new PutObjectCommand({
-      Bucket: R2_BUCKET_NAME,
+      Bucket: getR2BucketName(),
       Key: key,
       ContentType: args.contentType,
     });
 
     try {
-      const uploadUrl = await getSignedUrl(s3Client, command, { expiresIn: 3600 });
+      const uploadUrl = await getSignedUrl(getS3Client(), command, { expiresIn: 3600 });
       return { uploadUrl, key };
     } catch (error) {
       console.error("Error generating R2 upload URL:", error);
@@ -55,12 +67,12 @@ export const getR2ViewUrl = query({
   },
   handler: async (ctx, args) => {
     const command = new GetObjectCommand({
-      Bucket: R2_BUCKET_NAME,
+      Bucket: getR2BucketName(),
       Key: args.key,
     });
 
     try {
-      const viewUrl = await getSignedUrl(s3Client, command, { expiresIn: 3600 });
+      const viewUrl = await getSignedUrl(getS3Client(), command, { expiresIn: 3600 });
       return viewUrl;
     } catch (error) {
       console.error("Error generating R2 view URL:", error);
@@ -75,6 +87,10 @@ export const getR2PublicUrl = query({
     key: v.string(),
   },
   handler: async (ctx, args) => {
-    return `${R2_PUBLIC_URL}/${args.key}`;
+    const r2PublicUrl = process.env.R2_PUBLIC_URL;
+    if (!r2PublicUrl) {
+      throw new Error("Missing R2_PUBLIC_URL environment variable");
+    }
+    return `${r2PublicUrl}/${args.key}`;
   },
 });

@@ -1,4 +1,4 @@
-import { useQuery, useMutation } from "convex/react";
+import { useQuery, useMutation, useConvexAuth } from "convex/react";
 import { api } from "../convex/_generated/api";
 import { Trophy, Medal, Award, Star, TrendingUp, Users, Target, Zap, Shield, ArrowLeft, ShoppingBag, Settings, Check, CreditCard, Sparkles, Gift, Lock } from "lucide-react";
 import { Link } from "react-router-dom";
@@ -25,12 +25,15 @@ const MeshBackground = () => (
 );
 
 export default function ReportingLeaderboard() {
-  const leaderboard = useQuery(api.reportingPoints.getReportingLeaderboard, { limit: 10 });
-  const myPoints = useQuery(api.reportingPoints.getMyReportingPoints);
-  const shopItems = useQuery(api.shop.getShopItems);
-  const userPurchases = useQuery(api.shop.getUserPurchases);
-  const myProfile = useQuery(api.users.getMyProfile);
+  const { isAuthenticated } = useConvexAuth();
   const [activeTab, setActiveTab] = useState<'leaderboard' | 'shop'>('leaderboard');
+  const leaderboard = useQuery(api.reportingPoints.getReportingLeaderboard, { limit: 10 });
+  const myPoints = useQuery(api.reportingPoints.getMyReportingPoints, isAuthenticated ? {} : "skip");
+  const shopItems = useQuery(api.shop.getShopItems, activeTab === "shop" ? {} : "skip");
+  const userPurchases = useQuery(
+    api.shop.getUserPurchases,
+    isAuthenticated && activeTab === "shop" ? {} : "skip"
+  );
   const [purchasingItemId, setPurchasingItemId] = useState<string | null>(null);
   
   const purchaseItem = useMutation(api.shop.purchaseItem);

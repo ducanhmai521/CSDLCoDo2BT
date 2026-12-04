@@ -43,28 +43,36 @@ export const getUserPurchases = query({
   })),
   handler: async (ctx) => {
     const userId = await getUserId(ctx);
-    if (!userId) throw new Error("Not authenticated");
+    if (!userId) return [];
 
     const purchases = await ctx.db
       .query("userPurchases")
       .withIndex("by_userId", (q) => q.eq("userId", userId))
       .collect();
 
-    const purchasesWithItems = await Promise.all(
-      purchases.map(async (purchase) => {
-        const item = await ctx.db.get(purchase.itemId);
-        return {
-          ...purchase,
-          item: item ? {
-            name: item.name,
-            description: item.description,
-            category: item.category,
-          } : undefined,
-        };
-      })
+    if (purchases.length === 0) return [];
+
+    const itemIds = [...new Set(purchases.map((p) => p.itemId))];
+    const items = await Promise.all(itemIds.map((id) => ctx.db.get(id)));
+    const itemMap = new Map(
+      items
+        .filter((item): item is NonNullable<typeof item> => item !== null)
+        .map((item) => [item._id, item])
     );
 
-    return purchasesWithItems;
+    return purchases.map((purchase) => {
+      const item = itemMap.get(purchase.itemId);
+      return {
+        ...purchase,
+        item: item
+          ? {
+              name: item.name,
+              description: item.description,
+              category: item.category,
+            }
+          : undefined,
+      };
+    });
   },
 });
 

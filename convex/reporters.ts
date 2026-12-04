@@ -7,8 +7,8 @@ export const checkReporterPassword = mutation({
     handler: async (ctx, args) => {
         const passwordSetting = await ctx.db
             .query("settings")
-            .filter((q) => q.eq(q.field("key"), "reporternamepass"))
-            .first();
+            .withIndex("by_key", (q) => q.eq("key", "reporternamepass"))
+            .unique();
 
         if (!passwordSetting) {
             return false;

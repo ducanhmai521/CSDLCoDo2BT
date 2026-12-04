@@ -1646,6 +1646,12 @@ const ClassSummaryTab = ({
  * MAIN PAGE
  * ========================================================================== */
 
+const WEEK_SETTING_KEYS = [
+  "weekBaseDate",
+  "holidayBreakStartDate",
+  "holidayBreakEndDate",
+];
+
 const PublicViolationReport = () => {
   const location = useLocation();
   const navigate = useNavigate();
@@ -1698,9 +1704,10 @@ const PublicViolationReport = () => {
   const userChangedWeek = useRef(false);
 
   /* ---------- Data ---------- */
-  const baseDateStr = useQuery(api.users.getSetting, { key: "weekBaseDate" });
-  const breakStartDateStr = useQuery(api.users.getSetting, { key: "holidayBreakStartDate" });
-  const breakEndDateStr = useQuery(api.users.getSetting, { key: "holidayBreakEndDate" });
+  const weekSettings = useQuery(api.users.getSettings, { keys: WEEK_SETTING_KEYS });
+  const baseDateStr = weekSettings === undefined ? undefined : (weekSettings.weekBaseDate as string | null);
+  const breakStartDateStr = weekSettings === undefined ? undefined : (weekSettings.holidayBreakStartDate as string | null);
+  const breakEndDateStr = weekSettings === undefined ? undefined : (weekSettings.holidayBreakEndDate as string | null);
 
   const breakWindow = useMemo(
     () => (baseDateStr ? getBreakWindow(baseDateStr, breakStartDateStr || null, breakEndDateStr || null) : null),
@@ -1767,14 +1774,15 @@ const PublicViolationReport = () => {
     return { start: start.getTime(), end: end.getTime() };
   }, [baseDateStr, weekError, weekNumber, breakWindow]);
 
-  const violationsEnabled = Boolean(dateRange && hasAcknowledged);
+  const violationsEnabled = Boolean(dateRange && hasAcknowledged && activeTab === "violations");
+  const scoresEnabled = Boolean(dateRange && hasAcknowledged && activeTab === "scores");
   const violationsRaw = useQuery(
     api.violations.getPublicViolations,
-    dateRange && hasAcknowledged ? { start: dateRange.start, end: dateRange.end } : "skip"
+    violationsEnabled && dateRange ? { start: dateRange.start, end: dateRange.end } : "skip"
   );
   const scoresRaw = useQuery(
     api.violations.getPublicEmulationScores,
-    dateRange ? { start: dateRange.start, end: dateRange.end } : "skip"
+    scoresEnabled && dateRange ? { start: dateRange.start, end: dateRange.end } : "skip"
   );
   const classEnabled = activeTab === "classSummary" && Boolean(selectedClass);
   const classRaw = useQuery(
@@ -1783,7 +1791,7 @@ const PublicViolationReport = () => {
   );
 
   const { data: violations, isRefreshing: violationsRefreshing } = useKeepPrevious(violationsRaw, "v", violationsEnabled);
-  const { data: emulationScores, isRefreshing: scoresRefreshing } = useKeepPrevious(scoresRaw, "s", Boolean(dateRange));
+  const { data: emulationScores, isRefreshing: scoresRefreshing } = useKeepPrevious(scoresRaw, "s", scoresEnabled);
   const { data: classViolations, isRefreshing: classRefreshing } = useKeepPrevious(classRaw, `c:${selectedClass}`, classEnabled);
 
   /* ---------- Derived: class summary ---------- */

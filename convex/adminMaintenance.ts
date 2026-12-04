@@ -64,6 +64,21 @@ export const saveRosterRows = internalMutation({
     for (const row of args.rows) {
       await ctx.db.insert("studentRoster", { className: row.className, fullName: row.fullName });
     }
+    // Keep classes table in sync for lightweight class-name lookups
+    const existingClasses = await ctx.db.query("classes").collect();
+    for (const cls of existingClasses) {
+      await ctx.db.delete(cls._id);
+    }
+    const uniqueClasses = [
+      ...new Set(
+        args.rows
+          .map((r) => r.className.toUpperCase().replace(/\s+/g, ""))
+          .filter(Boolean)
+      ),
+    ];
+    for (const name of uniqueClasses) {
+      await ctx.db.insert("classes", { name });
+    }
   },
 });
 

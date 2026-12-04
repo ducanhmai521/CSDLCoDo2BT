@@ -37,6 +37,11 @@ import {
 } from "./lib/excel5TuReport";
 
 const TIME_ZONE = "Asia/Ho_Chi_Minh";
+const WEEK_SETTING_KEYS = [
+  "weekBaseDate",
+  "holidayBreakStartDate",
+  "holidayBreakEndDate",
+];
 
 function cn(...classes: (string | boolean | null | undefined)[]) {
   return classes.filter(Boolean).join(" ");
@@ -81,18 +86,15 @@ function toCalendarWeek(academicWeek: number, breakWindow: ReturnType<typeof get
 
 export default function EmulationScoreTable({ isDarkMode = false }: { isDarkMode?: boolean }) {
   // Current user info
-  const currentUser = useQuery(api.users.getLoggedInUser);
-  const creatorName =
-    (currentUser as any)?.profile?.fullName ||
-    currentUser?.name ||
-    currentUser?.username ||
-    "Quản trị viên";
+  const myProfile = useQuery(api.users.getMyProfile);
+  const creatorName = myProfile?.fullName || "Quản trị viên";
 
-  // Academic week settings from DB
-  const savedWeekBase = useQuery(api.users.getSetting, { key: "weekBaseDate" });
-  const savedBreakStart = useQuery(api.users.getSetting, { key: "holidayBreakStartDate" });
-  const savedBreakEnd = useQuery(api.users.getSetting, { key: "holidayBreakEndDate" });
-  const roster = useQuery(api.users.listRoster);
+  // Academic week settings from DB (batched in 1 query)
+  const weekSettings = useQuery(api.users.getSettings, { keys: WEEK_SETTING_KEYS });
+  const savedWeekBase = weekSettings?.weekBaseDate ?? null;
+  const savedBreakStart = weekSettings?.holidayBreakStartDate ?? null;
+  const savedBreakEnd = weekSettings?.holidayBreakEndDate ?? null;
+  const classNames = useQuery(api.users.listClassNames);
 
   // Filter mode: 'week' | 'custom'
   const [dateMode, setDateMode] = useState<"week" | "custom">("week");
@@ -172,12 +174,12 @@ export default function EmulationScoreTable({ isDarkMode = false }: { isDarkMode
       }
     }
 
-    // 2. Fill missing classes from student roster
-    if (roster) {
-      for (const r of roster) {
-        if (r.className && !scoreMap.has(r.className)) {
-          scoreMap.set(r.className, {
-            className: r.className,
+    // 2. Fill missing classes from classNames
+    if (classNames) {
+      for (const className of classNames) {
+        if (className && !scoreMap.has(className)) {
+          scoreMap.set(className, {
+            className,
             totalPoints: 0,
             violations: [],
           });
@@ -186,7 +188,7 @@ export default function EmulationScoreTable({ isDarkMode = false }: { isDarkMode
     }
 
     return Array.from(scoreMap.values());
-  }, [rawScores, roster]);
+  }, [rawScores, classNames]);
 
   // Compute dense ranking for all classes
   const rankedAllClasses = useMemo(() => {

@@ -26,7 +26,8 @@ const applicationTables = {
     webVer: v.optional(v.number()),
     aiRequestCount: v.optional(v.number()),
     lastAiRequestDate: v.optional(v.string()), // 'YYYY-MM-DD' GMT+7
-  }).index("by_userId", ["userId"]),
+  }).index("by_userId", ["userId"])
+    .index("by_role", ["role"]),
 
   violations: defineTable({
     reporterId: v.id("users"),
@@ -51,7 +52,11 @@ const applicationTables = {
   })
     .index("by_grade", ["grade"])
     .index("by_reporterId", ["reporterId"])
-    .index("by_violatingClass", ["violatingClass"]),
+    .index("by_violatingClass", ["violatingClass"])
+    .index("by_violationDate", ["violationDate"])
+    .index("by_grade_and_date", ["grade", "violationDate"])
+    .index("by_violatingClass_and_date", ["violatingClass", "violationDate"])
+    .index("by_status", ["status"]),
 
   violationLogs: defineTable({
     violationId: v.id("violations"),
@@ -75,7 +80,12 @@ const applicationTables = {
   studentRoster: defineTable({
     className: v.string(),
     fullName: v.string(),
-  }).index("by_class", ["className"]).index("by_name", ["fullName"]),
+  }).index("by_class", ["className"])
+    .index("by_name", ["fullName"])
+    .searchIndex("search_fullName", {
+      searchField: "fullName",
+      filterFields: ["className"],
+    }),
 
   settings: defineTable({
     key: v.string(),

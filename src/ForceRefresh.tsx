@@ -1,21 +1,21 @@
 import { useQuery, useMutation } from "convex/react";
 import { api } from "../convex/_generated/api";
+import { Doc } from "../convex/_generated/dataModel";
 import { Button } from "./components/ui/button";
 import { useEffect, useState } from "react";
 import { RefreshCcw} from "lucide-react";
 
-export function ForceRefresh() {
-  const webVer = useQuery(api.version.getWebVer);
-  const user = useQuery(api.users.getMyProfile);
+export function ForceRefresh({ myProfile }: { myProfile: Doc<"userProfiles"> | null | undefined }) {
+  const webVer = useQuery(api.version.getWebVer, myProfile ? {} : "skip");
   const updateMyWebVer = useMutation(api.version.updateMyWebVer);
   const [showNotification, setShowNotification] = useState(false);
 
   useEffect(() => {
-    if (webVer === undefined || user === undefined || !user) return;
-    if (user.webVer === undefined || user.webVer < webVer) {
+    if (webVer === undefined || !myProfile) return;
+    if (myProfile.webVer === undefined || myProfile.webVer < webVer) {
       setShowNotification(true);
     }
-  }, [webVer, user]);
+  }, [webVer, myProfile]);
 
   if (!showNotification) return null;
 

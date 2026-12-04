@@ -1,4 +1,4 @@
-import * as XLSX from "xlsx-js-style";
+import type * as XLSXTypes from "xlsx-js-style";
 import { format } from "date-fns";
 
 export interface Criterion5Tu {
@@ -572,6 +572,8 @@ export async function export5TuExcelWorkbook({
   schoolYearDecisionDate = "26/08/2026",
   onProgress,
 }: Export5TuOptions): Promise<{ filename: string; sheetCount: number }> {
+  const xlsxMod = await import("xlsx-js-style");
+  const XLSX = ((xlsxMod as any).default ?? xlsxMod) as typeof XLSXTypes;
   const wb = XLSX.utils.book_new();
 
   // Document metadata
@@ -815,7 +817,7 @@ export async function export5TuExcelWorkbook({
     }
 
     const sheetRows: any[][] = [];
-    const merges: XLSX.Range[] = [];
+    const merges: XLSXTypes.Range[] = [];
 
     // Row 0: Trường ...
     sheetRows.push([

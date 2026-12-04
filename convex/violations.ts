@@ -1,9 +1,10 @@
 import { VIOLATION_CATEGORIES } from "./violationPoints";
 import { v } from "convex/values";
-import { mutation, query, QueryCtx, internalMutation, internalQuery, action } from "./_generated/server";
+import { mutation, query, QueryCtx, MutationCtx, internalMutation, internalQuery, action } from "./_generated/server";
 import { getUserId } from "./lib/auth";
 import { api, internal } from "./_generated/api";
 import { Doc, Id } from "./_generated/dataModel";
+import { addReportingPointsHelper } from "./reportingPoints";
 
 const ATTENDANCE_VIOLATIONS = [
     "Nghỉ học có phép",
@@ -31,14 +32,11 @@ async function checkForDuplicate(
 
     const sameDay = await ctx.db
         .query("violations")
-        .withIndex("by_violatingClass", (q) =>
-            q.eq("violatingClass", normClass(args.violatingClass))
-        )
-        .filter((q) =>
-            q.and(
-                q.gte(q.field("violationDate"), startOfDay.getTime()),
-                q.lte(q.field("violationDate"), endOfDay.getTime())
-            )
+        .withIndex("by_violatingClass_and_date", (q) =>
+            q
+                .eq("violatingClass", normClass(args.violatingClass))
+                .gte("violationDate", startOfDay.getTime())
+                .lte("violationDate", endOfDay.getTime())
         )
         .collect();
 
@@ -215,6 +213,9 @@ export const reportViolation = mutation({
             }
         }
 
+        // Credit reporting points atomically in the same mutation
+        await addReportingPointsHelper(ctx, userId, 10);
+
         // R2 keys are stored directly in the violation record, no need for separate tracking
     },
 });
@@ -225,57 +226,89 @@ export type ViolationWithDetails = Doc<"violations"> & {
     points: number;
 };
 
-async function resolveViolationDetails(ctx: QueryCtx, v: Doc<"violations">): Promise<ViolationWithDetails> {
-    const reporterProfile = await ctx.db.query('userProfiles').withIndex('by_userId', q => q.eq('userId', v.reporterId)).unique();
+async function getMyProfileDoc(ctx: QueryCtx | MutationCtx): Promise<Doc<"userProfiles"> | null> {
+    const userId = await getUserId(ctx);
+    if (!userId) return null;
+    return await ctx.db
+        .query("userProfiles")
+        .withIndex("by_userId", (q) => q.eq("userId", userId))
+        .unique();
+}
 
-    // Get evidence URLs from both Convex storage (legacy) and R2
-    const evidenceUrls: (string | null)[] = [];
+async function resolveViolationsDetailsBatch(
+    ctx: QueryCtx,
+    violations: Doc<"violations">[]
+): Promise<ViolationWithDetails[]> {
+    if (violations.length === 0) return [];
 
-    // Legacy Convex storage URLs
-    if (v.evidenceFileIds && v.evidenceFileIds.length > 0) {
-        const convexUrls = await Promise.all(v.evidenceFileIds.map(fileId => ctx.storage.getUrl(fileId)));
-        evidenceUrls.push(...convexUrls);
-    }
-
-    // R2 URLs
-    if (v.evidenceR2Keys && v.evidenceR2Keys.length > 0) {
-        const r2Urls = await Promise.all(v.evidenceR2Keys.map(async (key) => {
-            try {
-                return await ctx.runQuery(api.r2.getR2PublicUrl, { key });
-            } catch (error) {
-                console.error("Error getting R2 URL for key:", key, error);
-                return null;
-            }
-        }));
-        evidenceUrls.push(...r2Urls);
+    const reporterUserIds = [...new Set(violations.map((v) => v.reporterId))];
+    const reporterProfiles = await Promise.all(
+        reporterUserIds.map((userId) =>
+            ctx.db
+                .query("userProfiles")
+                .withIndex("by_userId", (q) => q.eq("userId", userId))
+                .unique()
+        )
+    );
+    const reporterNameMap = new Map<string, string>();
+    for (const profile of reporterProfiles) {
+        if (profile) reporterNameMap.set(profile.userId, profile.fullName);
     }
 
     const violationPointsMap = await buildPointsMap(ctx);
-    const points = violationPointsMap.get(v.violationType) ?? 0;
+    const r2PublicUrl = process.env.R2_PUBLIC_URL || "";
 
-    return {
-        ...v,
-        reporterName: reporterProfile?.fullName ?? 'Không rõ',
-        evidenceUrls,
-        points,
-    }
+    return Promise.all(
+        violations.map(async (v) => {
+            const evidenceUrls: (string | null)[] = [];
+            if (v.evidenceFileIds && v.evidenceFileIds.length > 0) {
+                const convexUrls = await Promise.all(
+                    v.evidenceFileIds.map((fileId) => ctx.storage.getUrl(fileId))
+                );
+                evidenceUrls.push(...convexUrls);
+            }
+            if (v.evidenceR2Keys && v.evidenceR2Keys.length > 0) {
+                for (const key of v.evidenceR2Keys) {
+                    evidenceUrls.push(r2PublicUrl ? `${r2PublicUrl}/${key}` : null);
+                }
+            }
+
+            return {
+                ...v,
+                reporterName:
+                    v.customReporterName ||
+                    reporterNameMap.get(v.reporterId) ||
+                    "Không rõ",
+                evidenceUrls,
+                points: violationPointsMap.get(v.violationType) ?? 0,
+            };
+        })
+    );
 }
 
 export const getViolationsForGradeManager = query({
-    args: {},
-    handler: async (ctx): Promise<ViolationWithDetails[]> => {
-        const myProfile: Doc<"userProfiles"> | null = await ctx.runQuery(api.users.getMyProfile);
+    args: {
+        viewMode: v.optional(v.union(v.literal("class"), v.literal("grade"))),
+    },
+    handler: async (ctx, args): Promise<ViolationWithDetails[]> => {
+        const myProfile = await getMyProfileDoc(ctx);
         if (myProfile?.role !== 'gradeManager') {
             return [];
         }
 
-        const violations = await ctx.db
-            .query("violations")
-            .withIndex("by_grade", q => q.eq("grade", myProfile.grade))
-            .order("desc")
-            .take(50);
+        const violations = args.viewMode === "class"
+            ? await ctx.db
+                .query("violations")
+                .withIndex("by_violatingClass", q => q.eq("violatingClass", normClass(myProfile.className)))
+                .order("desc")
+                .take(50)
+            : await ctx.db
+                .query("violations")
+                .withIndex("by_grade", q => q.eq("grade", myProfile.grade))
+                .order("desc")
+                .take(50);
 
-        return Promise.all(violations.map(v => resolveViolationDetails(ctx, v)));
+        return resolveViolationsDetailsBatch(ctx, violations);
     }
 });
 
@@ -285,7 +318,7 @@ export const appealViolation = mutation({
         reason: v.string(),
     },
     handler: async (ctx, args) => {
-        const myProfile = await ctx.runQuery(api.users.getMyProfile);
+        const myProfile = await getMyProfileDoc(ctx);
         const violation = await ctx.db.get(args.violationId);
 
         if (!violation) {
@@ -313,16 +346,32 @@ export const appealViolation = mutation({
 export const getAppealedViolations = query({
     args: {},
     handler: async (ctx): Promise<ViolationWithDetails[]> => {
-        const myProfile = await ctx.runQuery(api.users.getMyProfile);
+        const myProfile = await getMyProfileDoc(ctx);
         if (myProfile?.role !== 'admin') return [];
 
         const violations = await ctx.db
             .query("violations")
-            .filter(q => q.eq(q.field("status"), "appealed"))
+            .withIndex("by_status", q => q.eq("status", "appealed"))
             .order("desc")
             .collect();
 
-        return Promise.all(violations.map(v => resolveViolationDetails(ctx, v)));
+        return resolveViolationsDetailsBatch(ctx, violations);
+    }
+});
+
+export const getAppealedViolationsCount = query({
+    args: {},
+    returns: v.number(),
+    handler: async (ctx) => {
+        const myProfile = await getMyProfileDoc(ctx);
+        if (myProfile?.role !== 'admin') return 0;
+
+        const violations = await ctx.db
+            .query("violations")
+            .withIndex("by_status", q => q.eq("status", "appealed"))
+            .collect();
+
+        return violations.length;
     }
 });
 
@@ -336,15 +385,14 @@ export const getAdminOverviewViolations = query({
         dateRange: v.object({ start: v.number(), end: v.number() }),
     },
     handler: async (ctx, args) => {
-        const myProfile = await ctx.runQuery(api.users.getMyProfile);
+        const myProfile = await getMyProfileDoc(ctx);
         if (myProfile?.role !== 'admin') return [];
 
         const violations = await ctx.db
             .query("violations")
-            .filter(q => q.and(
-                q.gte(q.field("violationDate"), args.dateRange.start),
-                q.lte(q.field("violationDate"), args.dateRange.end)
-            ))
+            .withIndex("by_violationDate", q =>
+                q.gte("violationDate", args.dateRange.start).lte("violationDate", args.dateRange.end)
+            )
             .order("desc")
             .collect();
 
@@ -381,35 +429,67 @@ export const getAllViolationsForAdmin = query({
         targetType: v.optional(v.union(v.literal("student"), v.literal("class"))),
     },
     handler: async (ctx, args): Promise<ViolationWithDetails[]> => {
-        const myProfile = await ctx.runQuery(api.users.getMyProfile);
+        const myProfile = await getMyProfileDoc(ctx);
         if (myProfile?.role !== 'admin') {
             return [];
         }
 
-        let query = ctx.db.query("violations").order("desc");
+        const normalizedClass = args.className ? normClass(args.className) : undefined;
+        let query;
 
-        if (args.className) {
-            query = ctx.db.query("violations").withIndex("by_violatingClass", q => q.eq("violatingClass", args.className!)).order("desc");
-        } else if (args.grade) {
-            query = ctx.db.query("violations").withIndex("by_grade", q => q.eq("grade", args.grade!)).order("desc");
+        if (normalizedClass && args.dateRange) {
+            query = ctx.db
+                .query("violations")
+                .withIndex("by_violatingClass_and_date", q =>
+                    q
+                        .eq("violatingClass", normalizedClass)
+                        .gte("violationDate", args.dateRange!.start)
+                        .lte("violationDate", args.dateRange!.end)
+                )
+                .order("desc");
+        } else if (normalizedClass) {
+            query = ctx.db
+                .query("violations")
+                .withIndex("by_violatingClass", q => q.eq("violatingClass", normalizedClass))
+                .order("desc");
+        } else if (args.grade !== undefined && args.dateRange) {
+            query = ctx.db
+                .query("violations")
+                .withIndex("by_grade_and_date", q =>
+                    q
+                        .eq("grade", args.grade!)
+                        .gte("violationDate", args.dateRange!.start)
+                        .lte("violationDate", args.dateRange!.end)
+                )
+                .order("desc");
+        } else if (args.grade !== undefined) {
+            query = ctx.db
+                .query("violations")
+                .withIndex("by_grade", q => q.eq("grade", args.grade!))
+                .order("desc");
+        } else if (args.dateRange) {
+            query = ctx.db
+                .query("violations")
+                .withIndex("by_violationDate", q =>
+                    q
+                        .gte("violationDate", args.dateRange!.start)
+                        .lte("violationDate", args.dateRange!.end)
+                )
+                .order("desc");
+        } else {
+            query = ctx.db.query("violations").order("desc");
         }
 
-        let violations = await query.collect();
+        let filteredViolations = await query.collect();
 
-        if (args.className && args.grade) {
-            violations = violations.filter(v => v.grade === args.grade);
-        }
-
-        let filteredViolations = violations;
-
-        if (args.dateRange) {
-            filteredViolations = filteredViolations.filter(v => v.violationDate >= args.dateRange!.start && v.violationDate <= args.dateRange!.end);
+        if (normalizedClass && args.grade !== undefined) {
+            filteredViolations = filteredViolations.filter(v => v.grade === args.grade);
         }
         if (args.targetType) {
             filteredViolations = filteredViolations.filter(v => v.targetType === args.targetType);
         }
 
-        return Promise.all(filteredViolations.map(v => resolveViolationDetails(ctx, v)));
+        return resolveViolationsDetailsBatch(ctx, filteredViolations);
     }
 });
 
@@ -418,7 +498,7 @@ export const resolveViolation = mutation({
         violationId: v.id("violations"),
     },
     handler: async (ctx, args) => {
-        const myProfile = await ctx.runQuery(api.users.getMyProfile);
+        const myProfile = await getMyProfileDoc(ctx);
         if (myProfile?.role !== 'admin') {
             throw new Error("Bạn không có quyền thực hiện hành động này.");
         }
@@ -543,10 +623,9 @@ export const getPublicEmulationScores = query({
 
         const violations = await ctx.db
             .query("violations")
-            .filter(q => q.and(
-                q.gte(q.field("violationDate"), startTime),
-                q.lte(q.field("violationDate"), endTime)
-            ))
+            .withIndex("by_violationDate", q =>
+                q.gte("violationDate", startTime).lte("violationDate", endTime)
+            )
             .collect();
 
         // --- OPTIMIZATION: Deduplicate reporter lookups ---
@@ -576,7 +655,6 @@ export const getPublicEmulationScores = query({
                 targetType: v.targetType,
                 studentName: v.studentName,
                 details: v.details,
-                customReporterName: v.customReporterName,
                 reporterName,
                 points,
             };
@@ -640,6 +718,7 @@ export const getViolationsByClass = query({
         });
 
         const violationPointsMap = await buildPointsMap(ctx);
+        const r2PublicUrl = process.env.R2_PUBLIC_URL || '';
 
         const detailedViolations = await Promise.all(violations.map(async v => {
             // Get evidence URLs from both Convex storage (legacy) and R2
@@ -653,19 +732,22 @@ export const getViolationsByClass = query({
 
             // R2 URLs
             if (v.evidenceR2Keys && v.evidenceR2Keys.length > 0) {
-                const r2Urls = await Promise.all(v.evidenceR2Keys.map(async (key) => {
-                    try {
-                        return await ctx.runQuery(api.r2.getR2PublicUrl, { key });
-                    } catch (error) {
-                        console.error("Error getting R2 URL for key:", key, error);
-                        return null;
-                    }
-                }));
-                evidenceUrls.push(...r2Urls);
+                for (const key of v.evidenceR2Keys) {
+                    evidenceUrls.push(r2PublicUrl ? `${r2PublicUrl}/${key}` : null);
+                }
             }
 
             return {
-                ...v,
+                _id: v._id,
+                _creationTime: v._creationTime,
+                violatingClass: v.violatingClass,
+                violationDate: v.violationDate,
+                violationType: v.violationType,
+                targetType: v.targetType,
+                studentName: v.studentName,
+                details: v.details,
+                status: v.status,
+                requesterName: v.requesterName,
                 reporterName: v.customReporterName || reporterProfileMap.get(v.reporterId) || 'Không rõ',
                 reporterIsSuperUser: reporterSuperUserMap.get(v.reporterId) ?? false,
                 evidenceUrls,
@@ -700,10 +782,9 @@ export const getPublicViolations = query({
 
         const violations = await ctx.db
             .query("violations")
-            .filter(q => q.and(
-                q.gte(q.field("violationDate"), startTime),
-                q.lte(q.field("violationDate"), endTime)
-            ))
+            .withIndex("by_violationDate", q =>
+                q.gte("violationDate", startTime).lte("violationDate", endTime)
+            )
             .order("desc")
             .collect();
 
@@ -747,7 +828,6 @@ export const getPublicViolations = query({
                 details: v.details,
                 status: v.status,
                 requesterName: v.requesterName,
-                customReporterName: v.customReporterName,
                 reporterName: v.customReporterName || reporterProfileMap.get(v.reporterId) || 'Không rõ',
                 reporterIsSuperUser: reporterSuperUserMap.get(v.reporterId) ?? false,
                 evidenceUrls,
@@ -781,7 +861,7 @@ export const editViolation = mutation({
             throw new Error("Bạn phải đăng nhập để chỉnh sửa.");
         }
 
-        const myProfile = await ctx.runQuery(api.users.getMyProfile);
+        const myProfile = await getMyProfileDoc(ctx);
         const violation = await ctx.db.get(args.violationId);
         if (!violation) {
             throw new Error("Không tìm thấy vi phạm.");
@@ -839,7 +919,7 @@ export const editViolation = mutation({
 export const getViolationLogs = query({
     args: { violationId: v.id('violations') },
     handler: async (ctx, args) => {
-        const myProfile = await ctx.runQuery(api.users.getMyProfile);
+        const myProfile = await getMyProfileDoc(ctx);
         if (myProfile?.role !== 'admin') {
             return [];
         }
@@ -910,9 +990,6 @@ export const bulkReportViolations = mutation({
                     `${v.studentName || v.violatingClass}: ${v.violationType}`
                 );
             } else {
-                const violationPointsMap = await buildPointsMap(ctx);
-                const points = violationPointsMap.get(v.violationType) ?? 0;
-
                 const rawClass = (v.violatingClass || '').trim();
                 const upperNoSpace = rawClass.toUpperCase().replace(/\s+/g, '');
                 const classMatch = upperNoSpace.match(/^(10|11|12)[A-Z]\d{1,2}$/);
@@ -940,6 +1017,10 @@ export const bulkReportViolations = mutation({
             }
         }
 
+        if (successCount > 0) {
+            await addReportingPointsHelper(ctx, userId, successCount * 10);
+        }
+
         return {
             successCount,
             duplicateCount: duplicates.length,
@@ -954,13 +1035,15 @@ export const getOverviewForDate = query({
         end: v.number(),
     },
     handler: async (ctx, args) => {
-        const violations = await ctx.db
+        const inRange = await ctx.db
             .query('violations')
+            .withIndex('by_violationDate', q =>
+                q.gte('violationDate', args.start).lte('violationDate', args.end)
+            )
             .order('desc')
             .collect();
 
-        const inRange = violations.filter(v => v.violationDate >= args.start && v.violationDate <= args.end);
-        const withDetails = await Promise.all(inRange.map(v => resolveViolationDetails(ctx, v)));
+        const withDetails = await resolveViolationsDetailsBatch(ctx, inRange);
 
         const byClass: Record<string, number> = {};
         const byStudent: Record<string, number> = {};

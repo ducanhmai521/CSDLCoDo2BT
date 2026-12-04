@@ -1,8 +1,31 @@
 import { v } from "convex/values";
-import { mutation, query, internalMutation } from "./_generated/server";
+import { mutation, query, internalMutation, MutationCtx } from "./_generated/server";
 import { getUserId } from "./lib/auth";
-import { internal } from "./_generated/api";
 import { Id } from "./_generated/dataModel";
+
+export async function addReportingPointsHelper(
+  ctx: MutationCtx,
+  userId: Id<"users">,
+  points: number
+): Promise<void> {
+  const existing = await ctx.db
+    .query("reportingPoints")
+    .withIndex("by_userId", (q) => q.eq("userId", userId))
+    .unique();
+
+  if (existing) {
+    await ctx.db.patch(existing._id, {
+      points: existing.points + points,
+      totalReports: existing.totalReports + 1,
+    });
+  } else {
+    await ctx.db.insert("reportingPoints", {
+      userId,
+      points,
+      totalReports: 1,
+    });
+  }
+}
 
 // Add points for successful violation report (public mutation)
 export const addReportingPoints = mutation({
@@ -16,10 +39,7 @@ export const addReportingPoints = mutation({
       throw new Error("Not authenticated");
     }
 
-    await ctx.runMutation(internal.reportingPoints.addReportingPointsInternal, {
-      userId,
-      points: args.points,
-    });
+    await addReportingPointsHelper(ctx, userId, args.points);
     return null;
   },
 });
@@ -32,23 +52,7 @@ export const addReportingPointsInternal = internalMutation({
   },
   returns: v.null(),
   handler: async (ctx, args) => {
-    const existing = await ctx.db
-      .query("reportingPoints")
-      .withIndex("by_userId", (q) => q.eq("userId", args.userId))
-      .unique();
-
-    if (existing) {
-      await ctx.db.patch(existing._id, {
-        points: existing.points + args.points,
-        totalReports: existing.totalReports + 1,
-      });
-    } else {
-      await ctx.db.insert("reportingPoints", {
-        userId: args.userId,
-        points: args.points,
-        totalReports: 1,
-      });
-    }
+    await addReportingPointsHelper(ctx, args.userId, args.points);
     return null;
   },
 });
@@ -168,8 +172,7 @@ export const getMyReportingPoints = query({
     // Calculate rank by counting users with higher points
     const higherPointsCount = await ctx.db
       .query("reportingPoints")
-      .withIndex("by_points")
-      .filter((q) => q.gt(q.field("points"), myPoints.points))
+      .withIndex("by_points", (q) => q.gt("points", myPoints.points))
       .collect();
 
     return {

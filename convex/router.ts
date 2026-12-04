@@ -11,7 +11,10 @@ http.route({
     const scores = await ctx.runQuery(api.violations.getPublicEmulationScores, {});
     return new Response(JSON.stringify(scores), {
       status: 200,
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        "Cache-Control": "public, max-age=60, stale-while-revalidate=120",
+      },
     });
   }),
 });
@@ -23,7 +26,10 @@ http.route({
       const violations = await ctx.runQuery(api.violations.getPublicViolations, {});
       return new Response(JSON.stringify(violations), {
         status: 200,
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          "Cache-Control": "public, max-age=60, stale-while-revalidate=120",
+        },
       });
     }),
 });

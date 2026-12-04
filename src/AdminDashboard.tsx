@@ -13,6 +13,8 @@ import { AIViolationInputModal } from "./AIViolationInputModal";
 import ViolationReportForm from "./ViolationReportForm";
 
 const TIME_ZONE = 'Asia/Ho_Chi_Minh';
+const WEEK_SETTING_KEYS = ['weekBaseDate', 'holidayBreakStartDate', 'holidayBreakEndDate'];
+const AI_MODEL_SETTING_KEYS = ['aiModel', 'aiModels', 'geminiModels', 'openrouterModels'];
 
 function getWeekStartAndEnd() {
     const now = new Date();
@@ -91,21 +93,32 @@ export default function AdminDashboard({ isDarkMode, onEnterArchiveMode }: { isD
   const [showAutoMigrateModal, setShowAutoMigrateModal] = useState(false);
   const [autoMigrateStep, setAutoMigrateStep] = useState<'preview' | 'processing' | 'result'>('preview');
   const [autoMigrateData, setAutoMigrateData] = useState<any | null>(null);
-  const savedWeekBase = useQuery(api.users.getSetting, { key: 'weekBaseDate' });
-  const savedBreakStart = useQuery(api.users.getSetting, { key: 'holidayBreakStartDate' });
-  const savedBreakEnd = useQuery(api.users.getSetting, { key: 'holidayBreakEndDate' });
+  const weekSettings = useQuery(api.users.getSettings, { keys: WEEK_SETTING_KEYS });
+  const savedWeekBase = weekSettings?.weekBaseDate ?? null;
+  const savedBreakStart = weekSettings?.holidayBreakStartDate ?? null;
+  const savedBreakEnd = weekSettings?.holidayBreakEndDate ?? null;
   // Violation categories settings
-  const liveViolationCategories = useQuery(api.violations.getViolationCategories);
+  const liveViolationCategories = useQuery(
+    api.violations.getViolationCategories,
+    activeSection === 'settings' ? {} : "skip"
+  );
   const setViolationCategoriesMutation = useMutation(api.users.setSettingJson);
   const [violationCatDraft, setViolationCatDraft] = useState<Array<{ name: string; points: number; violations: string[] }> | null>(null);
   const [violationCatSaving, setViolationCatSaving] = useState(false);
   // AI-disabled violations toggle
-  const liveAiDisabled = useQuery(api.users.getSettingJson, { key: 'aiDisabledViolations' });
+  const liveAiDisabled = useQuery(
+    api.users.getSettingJson,
+    activeSection === 'settings' ? { key: 'aiDisabledViolations' } : "skip"
+  );
   const [aiDisabledSaving, setAiDisabledSaving] = useState(false);
-  const savedAiModel = useQuery(api.users.getSetting, { key: 'aiModel' });
-  const savedAiModels = useQuery(api.users.getSetting, { key: 'aiModels' });
-  const savedGeminiModels = useQuery(api.users.getSetting, { key: 'geminiModels' });
-  const savedOpenRouterModels = useQuery(api.users.getSetting, { key: 'openrouterModels' });
+  const aiModelSettings = useQuery(
+    api.users.getSettings,
+    activeSection === 'settings' ? { keys: AI_MODEL_SETTING_KEYS } : "skip"
+  );
+  const savedAiModel = aiModelSettings?.aiModel ?? null;
+  const savedAiModels = aiModelSettings?.aiModels ?? null;
+  const savedGeminiModels = aiModelSettings?.geminiModels ?? null;
+  const savedOpenRouterModels = aiModelSettings?.openrouterModels ?? null;
   const saveSetting = useMutation(api.users.setSetting);
   const exportRosterTemplate = useAction(api.adminTools.exportRosterTemplate);
   const importRoster = useAction(api.adminTools.importRoster);
@@ -123,13 +136,16 @@ export default function AdminDashboard({ isDarkMode, onEnterArchiveMode }: { isD
   const reassignAuthAccountMutation = useMutation(api.users.reassignAuthAccount);
   const createArchiveJobMutation = useMutation(api.archive.createArchiveJob);
   const deleteArchiveJobMutation = useMutation(api.archive.deleteArchiveJob);
-  const archiveJobs = useQuery(api.archive.listArchiveJobs);
   const [isCreatingArchive, setIsCreatingArchive] = useState(false);
+  const archiveJobs = useQuery(
+    api.archive.listArchiveJobs,
+    (activeSection === 'settings' || isCreatingArchive) ? {} : "skip"
+  );
   const [deletingJobId, setDeletingJobId] = useState<string | null>(null);
   const [resetConfirmPhrase, setResetConfirmPhrase] = useState("");
   const [isResettingSchoolYear, setIsResettingSchoolYear] = useState(false);
   const [rosterFile, setRosterFile] = useState<File | null>(null);
-  const roster = useQuery(api.users.listRoster);
+  const roster = useQuery(api.users.listRoster, activeSection === 'roster' ? {} : "skip");
   const [showRosterModal, setShowRosterModal] = useState(false);
   const [selectedRosterClass, setSelectedRosterClass] = useState<string>("");
   const [showSingleReportForm, setShowSingleReportForm] = useState(false);
@@ -188,15 +204,34 @@ export default function AdminDashboard({ isDarkMode, onEnterArchiveMode }: { isD
     }
   };
 
+  const [debouncedClassFilter, setDebouncedClassFilter] = useState("");
+  useEffect(() => {
+    const trimmed = classFilter.trim();
+    if (!trimmed) {
+      setDebouncedClassFilter("");
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setDebouncedClassFilter(trimmed);
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [classFilter]);
+
   const filters = {
       grade: gradeFilter ? parseInt(gradeFilter) : undefined,
-      className: classFilter || undefined,
+      className: debouncedClassFilter || undefined,
       targetType: (targetTypeFilter || undefined) as "student" | "class" | undefined,
       dateRange: dateRange,
   };
 
-  const pendingUsers = useQuery(api.users.getPendingUsers);
-  const allUserProfiles = useQuery(api.users.getAllUserProfiles);
+  const pendingUsers = useQuery(
+    api.users.getPendingUsers,
+    activeSection === 'actions' ? {} : "skip"
+  );
+  const allUserProfiles = useQuery(
+    api.users.getAllUserProfiles,
+    activeSection === 'systemUsers' ? {} : "skip"
+  );
   // Fetch Convex users bridging Better Auth IDs to Convex user IDs
   // betterAuthUsers is the raw array of BA user objects (already extracted from result.users)
   const betterAuthUserIds = betterAuthUsers
@@ -204,15 +239,26 @@ export default function AdminDashboard({ isDarkMode, onEnterArchiveMode }: { isD
     : [];
   const convexUsersByBetterAuthId = useQuery(
     api.users.getUsersByBetterAuthIds,
-    betterAuthUsers !== null && betterAuthUserIds.length > 0 ? { betterAuthIds: betterAuthUserIds } : "skip"
+    activeSection === 'systemUsers' && betterAuthUsers !== null && betterAuthUserIds.length > 0
+      ? { betterAuthIds: betterAuthUserIds }
+      : "skip"
   );
-  const allViolations = useQuery(api.violations.getAllViolationsForAdmin, filters);
-  const appealedViolations = useQuery(api.violations.getAppealedViolations, {}) ?? [];
+  const allViolations = useQuery(
+    api.violations.getAllViolationsForAdmin,
+    activeSection === 'violations' ? filters : "skip"
+  );
+  const appealedViolations = useQuery(
+    api.violations.getAppealedViolations,
+    activeSection === 'actions' ? {} : "skip"
+  ) ?? [];
   // Overview: selected date range
   const _parsedOverview = parseDDMMYYYY(overviewDate);
   const _overviewStart = _parsedOverview ? startOfDay(toZonedTime(_parsedOverview, TIME_ZONE)).getTime() : startOfDay(toZonedTime(new Date(), TIME_ZONE)).getTime();
   const _overviewEnd = _parsedOverview ? endOfDay(toZonedTime(_parsedOverview, TIME_ZONE)).getTime() : endOfDay(toZonedTime(new Date(), TIME_ZONE)).getTime();
-  const overviewViolations = useQuery(api.violations.getAdminOverviewViolations, { dateRange: { start: _overviewStart, end: _overviewEnd } });
+  const overviewViolations = useQuery(
+    api.violations.getAdminOverviewViolations,
+    activeSection === 'overview' ? { dateRange: { start: _overviewStart, end: _overviewEnd } } : "skip"
+  );
 
   function parseDDMMYYYY(value: string) {
     const [dd, mm, yyyy] = value.split('/').map((s) => parseInt(s, 10));

@@ -1,59 +1,75 @@
 import { Authenticated, useMutation, useQuery, useConvexAuth } from "convex/react";
-import { useEffect, useState } from "react";
+import { Suspense, lazy, useEffect, useState } from "react";
 import { api } from "../convex/_generated/api";
 import { authClient } from "./lib/authClient";
 import { SignInForm } from "./SignInForm";
 import { Toaster } from "sonner";
 import ProfileCreationForm from "./ProfileCreationForm";
 import { Doc } from "../convex/_generated/dataModel";
-import AdminDashboard from "./AdminDashboard";
-import GradeManagerDashboard from "./GradeManagerDashboard";
 import { ForceRefresh } from "./ForceRefresh";
 import { FiBarChart2, FiCheckCircle, FiShield, FiDatabase, FiUsers, FiRefreshCw, FiZap, FiTrendingUp, FiLock, FiUser, FiLogOut, FiMoon, FiSun } from "react-icons/fi";
-import { ChangePasswordModal } from "./ChangePasswordModal";
 import { Popover, PopoverContent, PopoverTrigger } from "./components/ui/popover";
 import { BrowserRouter, Routes, Route, Link } from "react-router-dom";
-import PublicViolationReport from "./public/PublicViolationReport";
-import EviView from "./public/EviView";
-import PublicAbsenceRequest from "./public/PublicAbsenceRequest";
-import ReportingLeaderboard from "./ReportingLeaderboard";
-import ArchiveViewer, { type ArchiveLaunch } from "./ArchiveViewer";
+import type { ArchiveLaunch } from "./ArchiveViewer";
+
+const AdminDashboard = lazy(() => import("./AdminDashboard"));
+const GradeManagerDashboard = lazy(() => import("./GradeManagerDashboard"));
+const PublicViolationReport = lazy(() => import("./public/PublicViolationReport"));
+const EviView = lazy(() => import("./public/EviView"));
+const PublicAbsenceRequest = lazy(() => import("./public/PublicAbsenceRequest"));
+const ReportingLeaderboard = lazy(() => import("./ReportingLeaderboard"));
+const ArchiveViewer = lazy(() => import("./ArchiveViewer"));
+const ChangePasswordModal = lazy(() =>
+  import("./ChangePasswordModal").then((m) => ({ default: m.ChangePasswordModal }))
+);
+
+function RouteLoadingFallback() {
+  return (
+    <div className="min-h-screen flex items-center justify-center p-6">
+      <div className="flex flex-col items-center gap-3 text-slate-500">
+        <div className="h-8 w-8 animate-spin rounded-full border-2 border-slate-300 border-t-teal-600" />
+        <p className="text-sm font-medium">Đang tải...</p>
+      </div>
+    </div>
+  );
+}
 
 export default function AppWrapper() {
   const [archiveLaunch, setArchiveLaunch] = useState<ArchiveLaunch | null>(null);
 
   return (
     <BrowserRouter>
-      {archiveLaunch ? (
-        <ArchiveViewer
-          onExit={() => setArchiveLaunch(null)}
-          initialUrl={archiveLaunch.url}
-          initialLabel={archiveLaunch.label}
-        />
-      ) : (
-        <Routes>
-          <Route path="/" element={<App onEnterArchiveMode={(launch) => setArchiveLaunch(launch ?? {})} />} />
-          <Route path="/bang-diem-thi-dua-tho" element={<PublicViolationReport />} />
-          <Route path="/bang-bao-cao-vi-pham" element={<PublicViolationReport />} />
-          <Route path="/xin-phep" element={<PublicAbsenceRequest />} />
-          <Route path="/bang-xep-hang" element={<ReportingLeaderboard />} />
-          <Route path="/eviview/*" element={<EviView />} />
-        </Routes>
-      )}
+      <Suspense fallback={<RouteLoadingFallback />}>
+        {archiveLaunch ? (
+          <ArchiveViewer
+            onExit={() => setArchiveLaunch(null)}
+            initialUrl={archiveLaunch.url}
+            initialLabel={archiveLaunch.label}
+          />
+        ) : (
+          <Routes>
+            <Route path="/" element={<App onEnterArchiveMode={(launch) => setArchiveLaunch(launch ?? {})} />} />
+            <Route path="/bang-diem-thi-dua-tho" element={<PublicViolationReport />} />
+            <Route path="/bang-bao-cao-vi-pham" element={<PublicViolationReport />} />
+            <Route path="/xin-phep" element={<PublicAbsenceRequest />} />
+            <Route path="/bang-xep-hang" element={<ReportingLeaderboard />} />
+            <Route path="/eviview/*" element={<EviView />} />
+          </Routes>
+        )}
+      </Suspense>
     </BrowserRouter>
   );
 }
 
 function App({ onEnterArchiveMode }: { onEnterArchiveMode: (launch?: ArchiveLaunch) => void }) {
-  const myProfile = useQuery(api.users.getMyProfile);
+  const { data: session, isPending: sessionPending } = authClient.useSession();
+  const { isAuthenticated: convexIsAuth } = useConvexAuth();
+  const myProfile = useQuery(api.users.getMyProfile, convexIsAuth ? {} : "skip");
   const switchRole = useMutation(api.users.switchRole);
   const [showChangePassword, setShowChangePassword] = useState(false);
   const [isDarkMode, setIsDarkMode] = useState(false); // Mặc định light mode
   const [showDarkModeWarning, setShowDarkModeWarning] = useState(false);
   const [uiAnimKey, setUiAnimKey] = useState(0);
-
-  const { data: session, isPending: sessionPending } = authClient.useSession();
-  const { isAuthenticated: convexIsAuth } = useConvexAuth();
 
   const isDashboardView = !sessionPending && !!session && convexIsAuth && myProfile !== undefined;
 
@@ -191,7 +207,16 @@ function App({ onEnterArchiveMode }: { onEnterArchiveMode: (launch?: ArchiveLaun
       </header>
 
       <main className={`flex-1 p-4 md:p-8 max-w-7xl mx-auto w-full transition-opacity duration-300 ${isLoadingOverlay ? 'opacity-0 pointer-events-none' : ''}`}>
-        <Content isDarkMode={isDarkMode} onEnterArchiveMode={onEnterArchiveMode} uiAnimKey={uiAnimKey} isDashboardView={isDashboardView} />
+        <Content
+          isDarkMode={isDarkMode}
+          onEnterArchiveMode={onEnterArchiveMode}
+          uiAnimKey={uiAnimKey}
+          isDashboardView={isDashboardView}
+          session={session}
+          sessionPending={sessionPending}
+          convexIsAuth={convexIsAuth}
+          myProfile={myProfile}
+        />
       </main>
 
       <Toaster position="bottom-center" richColors />
@@ -209,9 +234,11 @@ function App({ onEnterArchiveMode }: { onEnterArchiveMode: (launch?: ArchiveLaun
           </div>
         </div>
       </footer>
-      <ForceRefresh />
+      {myProfile && <ForceRefresh myProfile={myProfile} />}
       {showChangePassword && (
-        <ChangePasswordModal onClose={() => setShowChangePassword(false)} />
+        <Suspense fallback={null}>
+          <ChangePasswordModal onClose={() => setShowChangePassword(false)} />
+        </Suspense>
       )}
       
       {/* Dark Mode Warning Modal */}
@@ -255,10 +282,25 @@ function App({ onEnterArchiveMode }: { onEnterArchiveMode: (launch?: ArchiveLaun
   );
 }
 
-function Content({ isDarkMode, onEnterArchiveMode, uiAnimKey, isDashboardView }: { isDarkMode: boolean; onEnterArchiveMode: (launch?: ArchiveLaunch) => void; uiAnimKey: number; isDashboardView: boolean }) {
-  const { data: session, isPending: sessionPending } = authClient.useSession();
-  const { isAuthenticated: convexIsAuth } = useConvexAuth();
-  const myProfile = useQuery(api.users.getMyProfile);
+function Content({
+  isDarkMode,
+  onEnterArchiveMode,
+  uiAnimKey,
+  isDashboardView: _isDashboardView,
+  session,
+  sessionPending,
+  convexIsAuth,
+  myProfile,
+}: {
+  isDarkMode: boolean;
+  onEnterArchiveMode: (launch?: ArchiveLaunch) => void;
+  uiAnimKey: number;
+  isDashboardView: boolean;
+  session: unknown;
+  sessionPending: boolean;
+  convexIsAuth: boolean;
+  myProfile: Doc<"userProfiles"> | null | undefined;
+}) {
   const [hasCheckedAuth, setHasCheckedAuth] = useState(false);
 
   useEffect(() => {
@@ -428,12 +470,12 @@ function HomepageHero({ isDarkMode, uiAnimKey }: { isDarkMode: boolean; uiAnimKe
 }
 
 function Dashboard({ profile, isDarkMode, onEnterArchiveMode, uiAnimKey }: { profile: Doc<"userProfiles">, isDarkMode: boolean, onEnterArchiveMode: (launch?: ArchiveLaunch) => void, uiAnimKey: number }) {
-  const appealedViolations = useQuery(
-    api.violations.getAppealedViolations,
+  const appealedCountQuery = useQuery(
+    api.violations.getAppealedViolationsCount,
     profile.role === "admin" ? {} : "skip"
   );
   const appealedCount = profile.role === "admin"
-    ? (appealedViolations ?? []).length
+    ? (appealedCountQuery ?? 0)
     : 0;
   return (
     <div key={`dash-${uiAnimKey}`}>
@@ -449,7 +491,7 @@ function Dashboard({ profile, isDarkMode, onEnterArchiveMode, uiAnimKey }: { pro
         </div>
         {profile.role === "admin" && (
           <div className="mt-2">
-            {appealedViolations === undefined ? (
+            {appealedCountQuery === undefined ? (
               <div className={`inline-flex items-center gap-2 px-3 py-2 rounded-xl border text-sm font-semibold shadow-sm animate-pulse ${isDarkMode ? 'bg-slate-700/50 border-slate-600 text-slate-300' : 'bg-slate-500/10 border-slate-500/20 text-slate-600'}`}>
                 Đang kiểm tra báo cáo kháng cáo...
               </div>
@@ -467,8 +509,10 @@ function Dashboard({ profile, isDarkMode, onEnterArchiveMode, uiAnimKey }: { pro
       </div>
 
       <div className="animate-morph-in stagger-4">
-        {profile.role === 'admin' && <AdminDashboard isDarkMode={isDarkMode} onEnterArchiveMode={onEnterArchiveMode} />}
-        {profile.role === 'gradeManager' && <GradeManagerDashboard profile={profile} isDarkMode={isDarkMode} />}
+        <Suspense fallback={<div className="py-12 text-center text-sm text-slate-500">Đang tải bảng điều khiển...</div>}>
+          {profile.role === 'admin' && <AdminDashboard isDarkMode={isDarkMode} onEnterArchiveMode={onEnterArchiveMode} />}
+          {profile.role === 'gradeManager' && <GradeManagerDashboard profile={profile} isDarkMode={isDarkMode} />}
+        </Suspense>
       </div>
       {profile.role === 'pending' &&
         <div className={`glass-card-subtle p-6 border-l-4 animate-morph-in stagger-3 ${isDarkMode ? 'bg-slate-800/50 border-teal-400' : 'border-teal-500'}`}>

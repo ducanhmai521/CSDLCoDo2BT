@@ -29,6 +29,7 @@ import { ViolationTypePicker } from "./components/ViolationTypePicker";
  * - Mọi animation tôn trọng `prefers-reduced-motion`.
  * ────────────────────────────────────────────────────────────────────────── */
 const EASE = "ease-[cubic-bezier(0.32,0.72,0,1)]";
+const AI_MODEL_SETTING_KEYS = ["geminiModels", "openrouterModels", "aiModels", "aiModel"];
 /** Thời lượng animation đóng modal (khớp CSS `.aivm[data-state="closed"]`). */
 const DIALOG_CLOSE_MS = 240;
 
@@ -845,8 +846,11 @@ export function AIViolationInputModal({
   onBulkSubmitSuccess: () => void;
   isDarkMode?: boolean;
 }) {
+  const [isOpen, setIsOpen] = useState(false);
+  const [hasOpened, setHasOpened] = useState(false);
+
   // Live violation categories from DB (admin-configurable), fallback to hardcoded
-  const liveCategories = useQuery(api.violations.getViolationCategories);
+  const liveCategories = useQuery(api.violations.getViolationCategories, isOpen ? {} : "skip");
   const activeCategories = liveCategories ?? VIOLATION_CATEGORIES;
   const ALL_VIOLATIONS = activeCategories.flatMap((c) => c.violations);
 
@@ -859,7 +863,6 @@ export function AIViolationInputModal({
   const [customReporterName, setCustomReporterName] = useState<string>("");
   const [isParsing, setIsParsing] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [isOpen, setIsOpen] = useState(false);
   const [currentView, setCurrentView] = useState<ViewName>("input");
   const [inputMode, setInputMode] = useState<InputMode>("violations");
   const [showAdvanced, setShowAdvanced] = useState(false);
@@ -935,15 +938,21 @@ export function AIViolationInputModal({
   const parseAttendanceWithAI = useAction(api.ai.parseAttendanceWithAI);
   const bulkReportViolations = useMutation(api.violations.bulkReportViolations);
   const generateR2UploadUrl = useMutation(api.r2.generateR2UploadUrl);
-  const addReportingPoints = useMutation(api.reportingPoints.addReportingPoints);
-  const allStudents = useQuery(api.users.getAllStudents);
-  const allUserProfiles = useQuery(api.users.getAllUserProfiles);
-  const myProfile = useQuery(api.users.getMyProfile);
-  const savedGeminiModels = useQuery(api.users.getSetting, { key: "geminiModels" });
-  const savedOpenRouterModels = useQuery(api.users.getSetting, { key: "openrouterModels" });
-  const savedAiModels = useQuery(api.users.getSetting, { key: "aiModels" });
-  const savedAiModel = useQuery(api.users.getSetting, { key: "aiModel" });
-  const aiStatus = useQuery(api.users.getAiRequestStatus);
+  const allStudents = useQuery(api.users.getAllStudents, hasOpened ? {} : "skip");
+  const myProfile = useQuery(api.users.getMyProfile, isOpen ? {} : "skip");
+  const reporterOptions = useQuery(
+    api.users.getReporterOptions,
+    isOpen && showAdvanced && myProfile?.isSuperUser ? {} : "skip"
+  );
+  const aiModelSettings = useQuery(
+    api.users.getSettings,
+    isOpen ? { keys: AI_MODEL_SETTING_KEYS } : "skip"
+  );
+  const savedGeminiModels = aiModelSettings?.geminiModels ?? null;
+  const savedOpenRouterModels = aiModelSettings?.openrouterModels ?? null;
+  const savedAiModels = aiModelSettings?.aiModels ?? null;
+  const savedAiModel = aiModelSettings?.aiModel ?? null;
+  const aiStatus = useQuery(api.users.getAiRequestStatus, isOpen ? {} : "skip");
 
   const { classRosterCounts } = useMemo(() => {
     if (!allStudents)
@@ -1080,6 +1089,7 @@ export function AIViolationInputModal({
       return;
     }
     if (!open) celebrateSkipRef.current?.();
+    if (open) setHasOpened(true);
     setIsOpen(open);
   };
 
@@ -1511,11 +1521,7 @@ export function AIViolationInputModal({
       });
 
       if (result.successCount > 0) {
-        // Add reporting points for successful reports (10 points each)
-        await addReportingPoints({
-          points: result.successCount * 10,
-        });
-
+        // Reporting points are credited atomically inside bulkReportViolations.
         // Spinner chạy đủ lâu rồi mới chuyển sang thành công (nút xanh + tick), giữ ~3s rồi đóng
         await waitMinSending(sendStart);
         setSubmitDone(true);
@@ -1809,7 +1815,7 @@ export function AIViolationInputModal({
                               placeholder="Nhập hoặc chọn người..."
                               onChange={(e) => {
                                 const value = e.target.value;
-                                const p = allUserProfiles?.find((p) => p.fullName === value);
+                                const p = reporterOptions?.find((p) => p.fullName === value);
                                 if (p) {
                                   setCustomReporterId(p.userId);
                                   setCustomReporterName("");
@@ -1820,7 +1826,7 @@ export function AIViolationInputModal({
                               }}
                             />
                             <datalist id="reporter-list">
-                              {allUserProfiles?.map((p) => (
+                              {reporterOptions?.map((p) => (
                                 <option key={p.userId} value={p.fullName}>{p.fullName} - {p.className}</option>
                               ))}
                             </datalist>

@@ -1,7 +1,19 @@
 import { v } from "convex/values";
 import { api, internal } from "./_generated/api";
-import { mutation, query, internalQuery } from "./_generated/server";
+import { mutation, query, internalQuery, QueryCtx, MutationCtx } from "./_generated/server";
+import { Doc, Id } from "./_generated/dataModel";
 import { getUserId } from "./lib/auth";
+
+async function getMyProfileDoc(
+  ctx: QueryCtx | MutationCtx
+): Promise<Doc<"userProfiles"> | null> {
+  const userId = await getUserId(ctx);
+  if (!userId) return null;
+  return await ctx.db
+    .query("userProfiles")
+    .withIndex("by_userId", (q) => q.eq("userId", userId))
+    .unique();
+}
 
 export const getMyProfile = query({
   args: {},
@@ -100,14 +112,21 @@ export const getPendingUsers = query({
     })
   ),
   handler: async (ctx) => {
-    const myProfile = await ctx.runQuery(api.users.getMyProfile);
+    const userId = await getUserId(ctx);
+    if (!userId) {
+      return [];
+    }
+    const myProfile = await ctx.db
+      .query("userProfiles")
+      .withIndex("by_userId", (q) => q.eq("userId", userId))
+      .unique();
     if (myProfile?.role !== "admin") {
       return [];
     }
 
     const pendingProfiles = await ctx.db
       .query("userProfiles")
-      .filter((q) => q.eq(q.field("role"), "pending"))
+      .withIndex("by_role", (q) => q.eq("role", "pending"))
       .collect();
 
     const users = await Promise.all(
@@ -151,11 +170,11 @@ export const verifyUser = mutation({
       throw new Error("Không thể verify chính mình.");
     }
 
-    const admins = await ctx.db
+    const firstAdmin = await ctx.db
       .query("userProfiles")
-      .filter((q) => q.eq(q.field("role"), "admin"))
-      .collect();
-    if (admins.length === 0) {
+      .withIndex("by_role", (q) => q.eq("role", "admin"))
+      .first();
+    if (!firstAdmin) {
       await ctx.db.patch(args.profileId, { role: "admin" });
     } else {
       await ctx.db.patch(args.profileId, { role: "gradeManager" });
@@ -220,23 +239,21 @@ export const getAllStudents = query({
   returns: v.array(
     v.object({
       _id: v.id("studentRoster"),
-      _creationTime: v.number(),
       fullName: v.string(),
       className: v.string(),
     })
   ),
   handler: async (ctx) => {
     // Require an authenticated, approved user before returning the full roster.
-    const userId = await getUserId(ctx);
-    if (!userId) return [];
-    const profile = await ctx.db
-      .query("userProfiles")
-      .withIndex("by_userId", (q) => q.eq("userId", userId))
-      .unique();
+    const profile = await getMyProfileDoc(ctx);
     if (!profile || profile.role === "pending") return [];
 
     const students = await ctx.db.query("studentRoster").collect();
-    return students;
+    return students.map((s) => ({
+      _id: s._id,
+      fullName: s.fullName,
+      className: s.className,
+    }));
   },
 });
 
@@ -275,6 +292,11 @@ export const getAllUserProfiles = query({
     }
 
     const profiles = await ctx.db.query("userProfiles").collect();
+    const shopItems = await ctx.db.query("shopItems").collect();
+    const shopItemNameMap = new Map<Id<"shopItems">, string>(
+      shopItems.map((item) => [item._id, item.name])
+    );
+
     const result: Array<{
       profileId: typeof profiles[0]["_id"];
       userId: typeof profiles[0]["userId"];
@@ -297,9 +319,9 @@ export const getAllUserProfiles = query({
 
       const purchasedItemNames = new Set<string>();
       for (const purchase of purchases) {
-        const item = await ctx.db.get(purchase.itemId);
-        if (item?.name) {
-          purchasedItemNames.add(item.name);
+        const itemName = shopItemNameMap.get(purchase.itemId);
+        if (itemName) {
+          purchasedItemNames.add(itemName);
         }
       }
 
@@ -340,13 +362,45 @@ export const getAllUserProfiles = query({
   },
 });
 
+export const getReporterOptions = query({
+  args: {},
+  returns: v.array(
+    v.object({
+      userId: v.id("users"),
+      fullName: v.string(),
+      className: v.string(),
+    })
+  ),
+  handler: async (ctx) => {
+    const userId = await getUserId(ctx);
+    if (!userId) {
+      return [];
+    }
+    const myProfile = await ctx.db
+      .query("userProfiles")
+      .withIndex("by_userId", (q) => q.eq("userId", userId))
+      .unique();
+
+    if (!myProfile?.isSuperUser) {
+      return [];
+    }
+
+    const profiles = await ctx.db.query("userProfiles").collect();
+    return profiles.map((p) => ({
+      userId: p.userId,
+      fullName: p.fullName,
+      className: p.className,
+    }));
+  },
+});
+
 export const deleteUserProfile = mutation({
   args: {
     profileId: v.id("userProfiles"),
   },
   returns: v.null(),
   handler: async (ctx, args) => {
-    const me = await ctx.runQuery(api.users.getMyProfile);
+    const me = await getMyProfileDoc(ctx);
     if (!me || (me.role !== "admin" && !me.isSuperUser)) {
       throw new Error("Không có quyền.");
     }
@@ -360,11 +414,11 @@ export const deleteUserProfile = mutation({
       throw new Error("Không thể tự xóa hồ sơ của chính mình.");
     }
 
-    const violationsByTarget = await ctx.db
+    const hasViolation = await ctx.db
       .query("violations")
       .withIndex("by_reporterId", (q) => q.eq("reporterId", target.userId))
-      .collect();
-    if (violationsByTarget.length > 0) {
+      .first();
+    if (hasViolation) {
       throw new Error(
         "User đã có dữ liệu báo cáo, không thể xóa hồ sơ để tránh mất liên kết."
       );
@@ -390,7 +444,7 @@ export const migrateUserDataAndDeleteProfile = mutation({
   },
   returns: v.null(),
   handler: async (ctx, args) => {
-    const me = await ctx.runQuery(api.users.getMyProfile);
+    const me = await getMyProfileDoc(ctx);
     if (!me || (me.role !== "admin" && !me.isSuperUser)) {
       throw new Error("Không có quyền.");
     }
@@ -509,32 +563,87 @@ export const searchStudents = query({
     let nameQuery = normQ;
 
     if (classMatch) {
-      classNameFilter = classMatch[0].toUpperCase();
+      classNameFilter = classMatch[0].toUpperCase().replace(/\s+/g, "");
       nameQuery = nameQuery.replace(classMatch[0], "").trim();
     }
 
-    let rows = await ctx.db.query("studentRoster").collect();
-
-    if (classNameFilter) {
-      const classKey = classNameFilter.replace(/\s+/g, "");
-      rows = rows.filter(
-        (r) => r.className.toUpperCase().replace(/\s+/g, "") === classKey
-      );
+    if (!classNameFilter && nameQuery.length < 2) {
+      return [];
     }
 
-    if (nameQuery) {
+    if (classNameFilter && !nameQuery) {
+      const rows = await ctx.db
+        .query("studentRoster")
+        .withIndex("by_class", (q) => q.eq("className", classNameFilter!))
+        .take(10);
+      return rows.map((r) => ({
+        fullName: r.fullName,
+        className: r.className,
+      }));
+    }
+
+    if (classNameFilter && nameQuery) {
+      const classRows = await ctx.db
+        .query("studentRoster")
+        .withIndex("by_class", (q) => q.eq("className", classNameFilter!))
+        .collect();
       const searchTerms = nameQuery.split(/\s+/).filter(Boolean);
-      rows = rows.filter((r) => {
+      const matched = classRows.filter((r) => {
         const fullNameLower = r.fullName.toLowerCase();
         return searchTerms.every((term) => fullNameLower.includes(term));
       });
+      return matched.slice(0, 10).map((r) => ({
+        fullName: r.fullName,
+        className: r.className,
+      }));
     }
 
-    const results = rows.slice(0, 10);
-    return results.map((r) => ({
+    const candidates = await ctx.db
+      .query("studentRoster")
+      .withSearchIndex("search_fullName", (q) =>
+        q.search("fullName", nameQuery)
+      )
+      .take(30);
+
+    const searchTerms = nameQuery.split(/\s+/).filter(Boolean);
+    const exactMatches = candidates.filter((r) => {
+      const fullNameLower = r.fullName.toLowerCase();
+      return searchTerms.every((term) => fullNameLower.includes(term));
+    });
+
+    const finalRows = (
+      exactMatches.length > 0 ? exactMatches : candidates
+    ).slice(0, 10);
+    return finalRows.map((r) => ({
       fullName: r.fullName,
       className: r.className,
     }));
+  },
+});
+
+export const listClassNames = query({
+  args: {},
+  returns: v.array(v.string()),
+  handler: async (ctx) => {
+    const classDocs = await ctx.db.query("classes").collect();
+    if (classDocs.length > 0) {
+      return [
+        ...new Set(
+          classDocs
+            .map((c) => c.name.toUpperCase().replace(/\s+/g, ""))
+            .filter(Boolean)
+        ),
+      ].sort((a, b) => a.localeCompare(b, "vi", { numeric: true }));
+    }
+
+    const rosterDocs = await ctx.db.query("studentRoster").collect();
+    return [
+      ...new Set(
+        rosterDocs
+          .map((r) => r.className.toUpperCase().replace(/\s+/g, ""))
+          .filter(Boolean)
+      ),
+    ].sort((a, b) => a.localeCompare(b, "vi", { numeric: true }));
   },
 });
 
@@ -547,7 +656,7 @@ export const listRoster = query({
     })
   ),
   handler: async (ctx) => {
-    const myProfile = await ctx.runQuery(api.users.getMyProfile);
+    const myProfile = await getMyProfileDoc(ctx);
     if (myProfile?.role !== "admin") {
       return [] as Array<{ className: string; students: Array<string> }>;
     }
@@ -568,6 +677,30 @@ export const listRoster = query({
   },
 });
 
+export const getSettings = query({
+  args: { keys: v.array(v.string()) },
+  returns: v.record(
+    v.string(),
+    v.union(v.string(), v.number(), v.boolean(), v.null())
+  ),
+  handler: async (ctx, args) => {
+    const uniqueKeys = [...new Set(args.keys)];
+    const rows = await Promise.all(
+      uniqueKeys.map((key) =>
+        ctx.db
+          .query("settings")
+          .withIndex("by_key", (q) => q.eq("key", key))
+          .unique()
+      )
+    );
+    const result: Record<string, string | number | boolean | null> = {};
+    uniqueKeys.forEach((key, i) => {
+      result[key] = rows[i]?.value ?? null;
+    });
+    return result;
+  },
+});
+
 export const getSetting = query({
   args: { key: v.string() },
   returns: v.union(v.string(), v.number(), v.boolean(), v.null()),
@@ -584,7 +717,7 @@ export const setSetting = mutation({
   args: { key: v.string(), value: v.string() },
   returns: v.null(),
   handler: async (ctx, args) => {
-    const me = await ctx.runQuery(api.users.getMyProfile);
+    const me = await getMyProfileDoc(ctx);
     if (me?.role !== "admin") throw new Error("Không có quyền.");
     const existing = await ctx.db
       .query("settings")
@@ -617,7 +750,7 @@ export const setSettingJson = mutation({
   args: { key: v.string(), value: v.any() },
   returns: v.null(),
   handler: async (ctx, args) => {
-    const me = await ctx.runQuery(api.users.getMyProfile);
+    const me = await getMyProfileDoc(ctx);
     if (me?.role !== "admin") throw new Error("Không có quyền.");
     const existing = await ctx.db
       .query("settings")

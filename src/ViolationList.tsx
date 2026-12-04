@@ -322,10 +322,24 @@ function EditModal({
     violation.studentName ? { name: violation.studentName, className: violation.violatingClass } : null
   );
   const [saving, setSaving] = useState(false);
+  const [debouncedStudentSearch, setDebouncedStudentSearch] = useState("");
+  useEffect(() => {
+    const trimmed = studentSearch.trim();
+    if (editTargetType !== "student" || selectedStudent || trimmed.length < 2) {
+      setDebouncedStudentSearch("");
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setDebouncedStudentSearch(trimmed);
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [editTargetType, studentSearch, selectedStudent]);
 
   const studentSuggestions = useQuery(
     api.users.searchStudents,
-    editTargetType === "student" && studentSearch && !selectedStudent ? { q: studentSearch } : "skip"
+    editTargetType === "student" && !selectedStudent && debouncedStudentSearch.length >= 2
+      ? { q: debouncedStudentSearch }
+      : "skip"
   );
   const editViolation = useMutation(api.violations.editViolation);
 
@@ -403,7 +417,7 @@ function EditModal({
                 onChange={e => { setStudentSearch(e.target.value); setSelectedStudent(null); setEditStudentName(e.target.value); }}
               />
               {/* Suggestions dropdown */}
-              {studentSearch && !selectedStudent && (
+              {debouncedStudentSearch.length >= 2 && !selectedStudent && (
                 <div className="absolute z-10 w-full mt-1 bg-white border border-slate-200 rounded-xl shadow-lg overflow-hidden">
                   {studentSuggestions === undefined ? (
                     <div className="px-3 py-3 text-center text-xs text-slate-500 flex items-center justify-center gap-2">
@@ -569,7 +583,7 @@ export default function ViolationList({
   isAdminView?: boolean;
   isDarkMode?: boolean;
 }) {
-  const currentUser = useQuery(api.users.getLoggedInUser);
+  const myProfile = useQuery(api.users.getMyProfile);
 
   if (isLoading) {
     return (
@@ -589,9 +603,8 @@ export default function ViolationList({
     );
   }
 
-  const role = (currentUser as any)?.role ?? (currentUser as any)?.profile?.role;
-  const isAdmin = role === "admin";
-  const myUserId = currentUser?._id;
+  const isAdmin = myProfile?.role === "admin";
+  const myUserId = myProfile?.userId;
 
   return (
     <div className="space-y-2">
