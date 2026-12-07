@@ -229,9 +229,10 @@ interface ParsedViolation {
   targetType: "student" | "class";
   originalText: string;
   evidenceFiles?: File[];
-  // UI-only (không gửi lên API): key ổn định + delay stagger
+  // UI-only (không gửi lên API): key ổn định + delay stagger + đánh dấu thẻ thêm thủ công
   _uid?: string;
   _delay?: number;
+  _manual?: boolean;
 }
 
 type InputMode = "attendance" | "violations";
@@ -494,14 +495,16 @@ function Highlighted({ text, query }: { text: string; query: string }) {
 
 /** Combobox chọn học sinh: gõ không dấu, ↑↓ Enter Esc, ưu tiên trong lớp, có "tìm toàn trường". */
 function StudentCombobox({
-  id, value, scoped, all, dark, matched, placeholder, inputClassName, barClassName, onText, onPick, onOpenChange,
+  id, inputId, value, scoped, all, dark, matched, disabled, placeholder, inputClassName, barClassName, onText, onPick, onOpenChange,
 }: {
   id: string;
+  inputId?: string;
   value: string;
   scoped: StudentOpt[];
   all: StudentOpt[];
   dark?: boolean;
   matched: boolean;
+  disabled?: boolean;
   placeholder?: string;
   inputClassName: string;
   barClassName: string;
@@ -521,6 +524,7 @@ function StudentCombobox({
   const results = useMemo(() => searchStudents(value, pool), [value, pool]);
   const shown = results.slice(0, 40);
 
+  useEffect(() => { if (disabled && open) setOpen(false); }, [disabled, open]);
   useEffect(() => { onOpenChange?.(open); }, [open]);
   useEffect(() => () => onOpenChange?.(false), []);
   useEffect(() => { setActive(0); }, [value, wide]);
@@ -554,6 +558,7 @@ function StudentCombobox({
   return (
     <div className="relative">
       <input
+        id={inputId}
         ref={inputRef}
         role="combobox"
         aria-expanded={open}
@@ -561,16 +566,20 @@ function StudentCombobox({
         aria-controls={open && shown.length ? `${id}-list` : undefined}
         aria-activedescendant={open && shown[active] ? `${id}-opt-${active}` : undefined}
         autoComplete="off"
+        disabled={disabled}
         value={value}
         placeholder={placeholder}
-        className={`${inputClassName} pr-7`}
+        className={`${inputClassName} pr-7 ${disabled ? "opacity-50 cursor-not-allowed" : ""}`}
         onChange={(e) => {
           onText(e.target.value);
-          setOpen(true);
+          if (!disabled) setOpen(true);
         }}
-        onFocus={() => setOpen(true)}
+        onFocus={() => {
+          if (!disabled) setOpen(true);
+        }}
         onBlur={() => setOpen(false)}
         onKeyDown={(e) => {
+          if (disabled) return;
           if (e.key === "ArrowDown") {
             e.preventDefault();
             if (!open) setOpen(true);
@@ -590,11 +599,11 @@ function StudentCombobox({
       <span className={barClassName} />
 
       <div className="absolute right-0 top-1/2 -translate-y-1/2">
-        {matched ? (
+        {!disabled && matched ? (
           <span className="aivm-pop block text-emerald-500" title="Đã khớp học sinh">
             <CheckIcon />
           </span>
-        ) : value ? (
+        ) : !disabled && value ? (
           <button
             type="button"
             aria-label="Xoá tên"
@@ -610,7 +619,7 @@ function StudentCombobox({
         ) : null}
       </div>
 
-      {open && (
+      {open && !disabled && (
         <div
           ref={popupRef}
           onMouseDown={(e) => e.preventDefault()} // giữ focus ở input khi bấm vào popup
@@ -648,6 +657,176 @@ function StudentCombobox({
               >
                 {wide ? "Chỉ trong lớp" : "Tìm toàn trường"}
               </button>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Combobox chọn lớp nhanh: grid chip 4 cột dễ bấm trên mobile, ưu tiên lớp vừa dùng / cùng khối. */
+function ClassCombobox({
+  id, value, classes, recentClass, preferredGrade, dark, matched, inputClassName, barClassName, onText, onPick, onOpenChange,
+}: {
+  id: string;
+  value: string;
+  classes: string[];
+  recentClass?: string;
+  preferredGrade?: number;
+  dark?: boolean;
+  matched: boolean;
+  inputClassName: string;
+  barClassName: string;
+  onText: (t: string) => void;
+  onPick: (cls: string) => void;
+  onOpenChange?: (open: boolean) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [active, setActive] = useState(0);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const popupRef = useRef<HTMLDivElement>(null);
+
+  const shown = useMemo(() => {
+    const q = normalizeClassName(value);
+    if (!q) {
+      const gradePrefix = preferredGrade ? String(preferredGrade) : "";
+      return [...classes].sort((a, b) => {
+        if (recentClass) {
+          if (a === recentClass && b !== recentClass) return -1;
+          if (b === recentClass && a !== recentClass) return 1;
+        }
+        if (gradePrefix) {
+          const aPref = a.startsWith(gradePrefix);
+          const bPref = b.startsWith(gradePrefix);
+          if (aPref !== bPref) return aPref ? -1 : 1;
+        }
+        return a.localeCompare(b, "vi", { numeric: true });
+      });
+    }
+    const prefix = classes.filter((c) => c.startsWith(q));
+    const substr = classes.filter((c) => !c.startsWith(q) && c.includes(q));
+    return [...prefix, ...substr];
+  }, [value, classes, recentClass, preferredGrade]);
+
+  useEffect(() => { onOpenChange?.(open); }, [open]);
+  useEffect(() => () => onOpenChange?.(false), []);
+  useEffect(() => { setActive(0); }, [value]);
+
+  useEffect(() => {
+    if (!open) return;
+    const t = window.setTimeout(() => {
+      popupRef.current?.scrollIntoView({ block: "nearest", behavior: prefersReducedMotion() ? "auto" : "smooth" });
+    }, 40);
+    return () => window.clearTimeout(t);
+  }, [open]);
+
+  const pick = (cls: string) => {
+    onPick(cls);
+    setOpen(false);
+  };
+
+  return (
+    <div className="relative">
+      <input
+        id={id}
+        ref={inputRef}
+        data-first-field
+        role="combobox"
+        aria-expanded={open}
+        aria-autocomplete="list"
+        aria-controls={open && shown.length ? `${id}-list` : undefined}
+        autoComplete="off"
+        value={value}
+        placeholder="VD: 10A5"
+        className={`${inputClassName} pr-7 uppercase`}
+        onChange={(e) => {
+          onText(e.target.value);
+          setOpen(true);
+        }}
+        onFocus={() => setOpen(true)}
+        onBlur={() => setOpen(false)}
+        onKeyDown={(e) => {
+          if (e.key === "ArrowDown") {
+            e.preventDefault();
+            if (!open) setOpen(true);
+            else setActive((a) => Math.min(a + 1, Math.max(0, shown.length - 1)));
+          } else if (e.key === "ArrowUp") {
+            e.preventDefault();
+            setActive((a) => Math.max(a - 1, 0));
+          } else if (e.key === "Enter" && open && shown[active]) {
+            e.preventDefault();
+            pick(shown[active]);
+          } else if (e.key === "Escape" && open) {
+            e.preventDefault();
+            setOpen(false);
+          }
+        }}
+      />
+      <span className={barClassName} />
+
+      <div className="absolute right-0 top-1/2 -translate-y-1/2">
+        {matched ? (
+          <span className="aivm-pop block text-emerald-500" title="Lớp hợp lệ">
+            <CheckIcon />
+          </span>
+        ) : value ? (
+          <button
+            type="button"
+            aria-label="Xoá lớp"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => {
+              onText("");
+              inputRef.current?.focus();
+            }}
+            className={`rounded-full p-0.5 transition-colors ${dark ? "text-slate-500 hover:text-slate-200" : "text-gray-400 hover:text-gray-600"}`}
+          >
+            <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M6 18L18 6M6 6l12 12" /></svg>
+          </button>
+        ) : null}
+      </div>
+
+      {open && (
+        <div
+          ref={popupRef}
+          onMouseDown={(e) => e.preventDefault()}
+          className={`absolute left-0 right-0 top-full z-30 mt-1.5 min-w-[210px] origin-top overflow-hidden rounded-xl border shadow-xl animate-in fade-in zoom-in-95 slide-in-from-top-1 duration-150 ${dark ? "border-slate-600 bg-slate-800" : "border-gray-200 bg-white"}`}
+        >
+          {shown.length > 0 ? (
+            <div id={`${id}-list`} role="listbox" className="grid max-h-52 grid-cols-4 gap-1.5 overflow-y-auto overscroll-contain p-2">
+              {shown.map((cls, i) => {
+                const isRecent = recentClass === cls;
+                const isSelected = normalizeClassName(value) === cls;
+                return (
+                  <button
+                    key={cls}
+                    type="button"
+                    role="option"
+                    aria-selected={i === active || isSelected}
+                    onMouseEnter={() => setActive(i)}
+                    onClick={() => pick(cls)}
+                    className={`rounded-lg border px-1.5 py-1.5 text-xs font-semibold tabular-nums transition active:scale-95 ${
+                      isSelected || i === active
+                        ? dark
+                          ? "border-blue-400 bg-blue-500/25 text-blue-200"
+                          : "border-blue-500 bg-blue-50 text-blue-700"
+                        : isRecent
+                          ? dark
+                            ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-300"
+                            : "border-emerald-300 bg-emerald-50/70 text-emerald-700"
+                          : dark
+                            ? "border-slate-700 bg-slate-900/50 text-slate-200 hover:border-slate-500"
+                            : "border-gray-200 bg-gray-50 text-gray-800 hover:border-blue-300 hover:bg-blue-50/50"
+                    }`}
+                  >
+                    {cls}
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <div className={`px-3 py-2.5 text-xs ${dark ? "text-slate-400" : "text-gray-500"}`}>
+              Không có lớp khớp “{value}” (vẫn có thể tự nhập đúng định dạng như 10A1).
             </div>
           )}
         </div>
@@ -891,6 +1070,7 @@ export function AIViolationInputModal({
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
+  const advancedRef = useRef<HTMLDivElement>(null);
   const cardRefs = useRef(new Map<string, HTMLDivElement>());
   const viewLockRef = useRef(false);
   const comboOpenRef = useRef(false);
@@ -971,6 +1151,37 @@ export function AIViolationInputModal({
     }
     return { classRosterCounts: counts, normalizedToOriginalClassMap: nameMap };
   }, [allStudents]);
+
+  const allClassOptions = useMemo(() => {
+    const keys = Object.keys(classRosterCounts);
+    if (keys.length > 0) {
+      return keys.sort((a, b) => a.localeCompare(b, "vi", { numeric: true }));
+    }
+    const fallback: string[] = [];
+    for (const g of [10, 11, 12]) {
+      for (let i = 1; i <= 8; i++) fallback.push(`${g}A${i}`);
+    }
+    return fallback;
+  }, [classRosterCounts]);
+
+  const lastUsedClass = useMemo(() => {
+    for (let i = parsedViolations.length - 1; i >= 0; i--) {
+      const cls = normalizeClassName(parsedViolations[i]?.violatingClass || "");
+      if (/^(10|11|12)[A-Z]\d{1,2}$/.test(cls)) return cls;
+    }
+    return undefined;
+  }, [parsedViolations]);
+
+  useEffect(() => {
+    if (!showAdvanced) return;
+    const t = window.setTimeout(() => {
+      advancedRef.current?.scrollIntoView({
+        block: "nearest",
+        behavior: prefersReducedMotion() ? "auto" : "smooth",
+      });
+    }, 120);
+    return () => window.clearTimeout(t);
+  }, [showAdvanced]);
 
   const studentOptions = useMemo<StudentOpt[]>(() => {
     if (!allStudents) return [];
@@ -1311,6 +1522,7 @@ export function AIViolationInputModal({
       originalText: "Thêm mới",
       evidenceFiles: [],
       _uid: uid,
+      _manual: true,
     };
     setParsedViolations((prev) => [...prev, newViolation]);
     setFlashUid(uid);
@@ -1684,13 +1896,13 @@ export function AIViolationInputModal({
         {/* Body */}
         <div ref={bodyRef} className="flex-1 min-h-0 overflow-y-auto overscroll-contain scroll-smooth px-3.5 py-3 sm:px-5 sm:py-4">
           <div
-            className={`${currentView === "input" ? "h-full flex flex-col" : "min-h-full"} transition-[opacity,transform] duration-150 ease-in ${isLeaving
+            className={`min-h-full flex flex-col transition-[opacity,transform] duration-150 ease-in ${isLeaving
               ? `opacity-0 ${navDir === "forward" ? "-translate-x-3" : "translate-x-3"}`
               : "opacity-100 translate-x-0"
               }`}
           >
             {currentView === "input" ? (
-              <div className={`flex flex-1 min-h-0 flex-col gap-3 animate-in fade-in duration-300 ${navDir === "back" ? "slide-in-from-left-4" : "slide-in-from-bottom-2"}`}>
+              <div className={`flex flex-1 flex-col gap-3 pb-2 animate-in fade-in duration-300 ${navDir === "back" ? "slide-in-from-left-4" : "slide-in-from-bottom-2"}`}>
                 {/* Sleek 1-line Mode Selection (no icon boxes) */}
                 <div
                   className={`relative grid flex-shrink-0 grid-cols-2 rounded-xl border p-1 ${T("border-slate-700 bg-slate-900/90", "border-slate-200 bg-slate-200/80")}`}
@@ -1724,7 +1936,7 @@ export function AIViolationInputModal({
                 </div>
 
                 {/* Text Input (maximized height) */}
-                <div className="flex flex-1 min-h-0 flex-col gap-2">
+                <div className="flex flex-1 flex-col gap-2">
                   <div className="flex flex-shrink-0 items-center justify-between gap-2 px-0.5">
                     <label htmlFor="aivm-raw-text" className={`text-xs font-medium tabular-nums ${T("text-slate-400", "text-gray-500")}`}>
                       {rawText.trim() ? `${lineCount} dòng · ${rawText.length} ký tự` : "Nhập hoặc dán danh sách báo cáo"}
@@ -1779,7 +1991,7 @@ export function AIViolationInputModal({
                     </div>
                   </Collapse>
 
-                  <div className="relative flex flex-1 min-h-[280px] sm:min-h-[380px]">
+                  <div className="relative flex flex-1 min-h-[260px] sm:min-h-[360px]">
                     <Textarea
                       id="aivm-raw-text"
                       ref={textareaRef}
@@ -1803,7 +2015,7 @@ export function AIViolationInputModal({
 
                 {/* Advanced Options */}
                 {(myProfile?.role === "gradeManager" || myProfile?.isSuperUser) && (
-                  <div className={`flex-shrink-0 overflow-hidden rounded-xl border ${T("border-slate-700 bg-slate-800", "border-gray-200 bg-white")}`}>
+                  <div ref={advancedRef} className={`flex-shrink-0 overflow-hidden rounded-xl border ${T("border-slate-700 bg-slate-800", "border-gray-200 bg-white")}`}>
                     <button
                       type="button"
                       onClick={() => setShowAdvanced((s) => !s)}
@@ -2008,6 +2220,11 @@ export function AIViolationInputModal({
                         );
 
                       const suggestions = unmatched ? searchStudents(v.studentName || "", studentOptionsForClass).slice(0, 4) : [];
+                      const normalizedCls = normalizeClassName(v.violatingClass);
+                      const hasValidClass = /^(10|11|12)[A-Z]\d{1,2}$/.test(normalizedCls);
+                      const isManual = Boolean(v._manual);
+                      const studentLocked = isManual && v.targetType === "student" && !hasValidClass;
+                      const violationLocked = isManual && (!hasValidClass || (v.targetType === "student" && !v.studentName?.trim()));
 
                       return (
                         // Lớp ngoài: thu gọn chiều cao khi xoá (kèm padding-bottom làm khoảng cách → không bị giật)
@@ -2098,31 +2315,48 @@ export function AIViolationInputModal({
 
                                   {/* Class FIRST */}
                                   <div className={`space-y-1 ${v.targetType === "class" ? "col-span-1 sm:col-span-2" : ""}`}>
-                                    <label className={labelCls}>Lớp</label>
-                                    <div className="relative">
-                                      <input
-                                        data-first-field
-                                        value={v.violatingClass}
-                                        onChange={(e) => handleFieldChange(i, "violatingClass", e.target.value)}
-                                        className={underlineInputCls}
-                                        placeholder="Ví dụ: 10A5"
-                                      />
-                                      <span className={underlineBarCls} />
-                                    </div>
+                                    <label htmlFor={`cls-${uid}`} className={labelCls}>
+                                      {isManual ? "1. Lớp" : "Lớp"}
+                                    </label>
+                                    <ClassCombobox
+                                      id={`cls-${uid}`}
+                                      value={v.violatingClass}
+                                      classes={allClassOptions}
+                                      recentClass={lastUsedClass}
+                                      preferredGrade={myProfile?.grade}
+                                      dark={isDarkMode}
+                                      matched={hasValidClass}
+                                      inputClassName={underlineInputCls}
+                                      barClassName={underlineBarCls}
+                                      onText={(t) => handleFieldChange(i, "violatingClass", t)}
+                                      onPick={(cls) => {
+                                        handleFieldChange(i, "violatingClass", cls);
+                                        if (v.targetType === "student") {
+                                          requestAnimationFrame(() => {
+                                            document.getElementById(`stu-${uid}`)?.focus();
+                                          });
+                                        }
+                                      }}
+                                      onOpenChange={(o) => { comboOpenRef.current = o; }}
+                                    />
                                   </div>
 
                                   {/* Student SECOND (only if student) */}
                                   {v.targetType === "student" && (
                                     <div className="space-y-1 animate-in fade-in slide-in-from-left-2 duration-300">
-                                      <label className={labelCls}>Học sinh</label>
+                                      <label htmlFor={`stu-${uid}`} className={labelCls}>
+                                        {isManual ? "2. Học sinh" : "Học sinh"}
+                                      </label>
                                       <StudentCombobox
                                         id={`stu-${uid}`}
+                                        inputId={`stu-${uid}`}
                                         value={v.studentName || ""}
                                         scoped={studentOptionsForClass}
                                         all={studentOptions}
                                         dark={isDarkMode}
                                         matched={!!v.studentName && !unmatched}
-                                        placeholder="Gõ tên, không cần dấu..."
+                                        disabled={studentLocked}
+                                        placeholder={studentLocked ? "Chọn lớp trước..." : "Gõ tên, không cần dấu..."}
                                         inputClassName={underlineInputCls}
                                         barClassName={underlineBarCls}
                                         onText={(t) => updateAt(i, { studentName: t })}
@@ -2132,51 +2366,65 @@ export function AIViolationInputModal({
                                     </div>
                                   )}
 
-                                  {/* Violation Type */}
-                                  <div className="col-span-1 space-y-1 sm:col-span-2">
-                                    <label className={labelCls}>Loại vi phạm</label>
-                                    <ViolationTypePicker
-                                      categories={activeCategories.map((category) => ({
-                                        ...category,
-                                        violations: category.violations.filter((violation) => v.targetType === "student" || !PERSONAL_VIOLATION_CODES.includes(violation)),
-                                      })).filter((cat) => cat.violations.length > 0)}
-                                      value={v.violationType}
-                                      onChange={(val) => handleFieldChange(i, "violationType", val)}
-                                      isDarkMode={isDarkMode}
-                                      excludeViolations={(() => {
-                                        // Tính tập lỗi đã dùng bởi các card khác cùng target trong ngày
-                                        const excluded = new Set<string>();
-                                        for (let j = 0; j < parsedViolations.length; j++) {
-                                          if (j === i) continue;
-                                          const other = parsedViolations[j];
-                                          const sameClass = normalizeClassName(other.violatingClass) === normalizeClassName(v.violatingClass);
-                                          if (!sameClass) continue;
-                                          if (v.targetType === "class" && other.targetType === "class") {
-                                            excluded.add(other.violationType);
-                                          } else if (
-                                            v.targetType === "student" &&
-                                            other.targetType === "student" &&
-                                            other.studentName &&
-                                            v.studentName &&
-                                            other.studentName.toLowerCase() === v.studentName.toLowerCase()
-                                          ) {
-                                            excluded.add(other.violationType);
+                                  {/* Violation Type & Details (sequentially unlocked in manual mode) */}
+                                  <div
+                                    aria-disabled={violationLocked}
+                                    className={`col-span-1 space-y-3 sm:col-span-2 transition-opacity duration-200 ${
+                                      violationLocked ? "opacity-45 pointer-events-none select-none" : ""
+                                    }`}
+                                  >
+                                    <div className="space-y-1">
+                                      <label className={labelCls}>
+                                        {isManual ? (v.targetType === "student" ? "3. Loại vi phạm" : "2. Loại vi phạm") : "Loại vi phạm"}
+                                        {violationLocked && (
+                                          <span className="ml-1.5 font-normal normal-case opacity-80">
+                                            {!hasValidClass ? "(Chọn lớp trước)" : "(Chọn học sinh trước)"}
+                                          </span>
+                                        )}
+                                      </label>
+                                      <ViolationTypePicker
+                                        categories={activeCategories.map((category) => ({
+                                          ...category,
+                                          violations: category.violations.filter((violation) => v.targetType === "student" || !PERSONAL_VIOLATION_CODES.includes(violation)),
+                                        })).filter((cat) => cat.violations.length > 0)}
+                                        value={v.violationType}
+                                        onChange={(val) => handleFieldChange(i, "violationType", val)}
+                                        isDarkMode={isDarkMode}
+                                        excludeViolations={(() => {
+                                          // Tính tập lỗi đã dùng bởi các card khác cùng target trong ngày
+                                          const excluded = new Set<string>();
+                                          for (let j = 0; j < parsedViolations.length; j++) {
+                                            if (j === i) continue;
+                                            const other = parsedViolations[j];
+                                            const sameClass = normalizeClassName(other.violatingClass) === normalizeClassName(v.violatingClass);
+                                            if (!sameClass) continue;
+                                            if (v.targetType === "class" && other.targetType === "class") {
+                                              excluded.add(other.violationType);
+                                            } else if (
+                                              v.targetType === "student" &&
+                                              other.targetType === "student" &&
+                                              other.studentName &&
+                                              v.studentName &&
+                                              other.studentName.toLowerCase() === v.studentName.toLowerCase()
+                                            ) {
+                                              excluded.add(other.violationType);
+                                            }
                                           }
-                                        }
-                                        return excluded.size > 0 ? excluded : undefined;
-                                      })()}
-                                    />
-                                  </div>
+                                          return excluded.size > 0 ? excluded : undefined;
+                                        })()}
+                                      />
+                                    </div>
 
-                                  {/* Violation Details */}
-                                  <div className="col-span-1 space-y-1 sm:col-span-2">
-                                    <label className={labelCls}>Chi tiết</label>
-                                    <input
-                                      value={v.details || ""}
-                                      onChange={(e) => handleFieldChange(i, "details", e.target.value)}
-                                      className={boxInputCls}
-                                      placeholder="Ví dụ: quần bò, không sơ vin..."
-                                    />
+                                    {/* Violation Details */}
+                                    <div className="space-y-1">
+                                      <label className={labelCls}>Chi tiết</label>
+                                      <input
+                                        value={v.details || ""}
+                                        onChange={(e) => handleFieldChange(i, "details", e.target.value)}
+                                        className={boxInputCls}
+                                        placeholder="Ví dụ: quần bò, không sơ vin..."
+                                      />
+                                    </div>
                                   </div>
 
                                   {/* Evidence Upload */}
@@ -2215,6 +2463,22 @@ export function AIViolationInputModal({
                         </div>
                       );
                     })
+                  )}
+                  {parsedViolations.length > 0 && (
+                    <div className="mt-1 flex items-center justify-center gap-2 pt-1">
+                      {(["student", "class"] as const).map((t) => (
+                        <Button
+                          key={t}
+                          size="sm"
+                          variant="outline"
+                          className={`h-8 gap-1 text-xs transition-transform duration-200 active:scale-95 ${T("text-green-400 bg-green-500/15 border-green-500/30 hover:bg-green-500/25", "text-green-700 bg-green-50 border-green-200 hover:bg-green-100")}`}
+                          onClick={() => handleAddViolationWithType(t)}
+                        >
+                          {PlusIcon}
+                          {t === "student" ? "Thêm cá nhân" : "Thêm cấp lớp"}
+                        </Button>
+                      ))}
+                    </div>
                   )}
                 </div>
               </div>
