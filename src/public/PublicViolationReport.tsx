@@ -42,6 +42,7 @@ type ViewerState = {
   index: number;
   info: { student: string; className: string; details: string };
   originRect?: OriginRect;
+  originEl?: HTMLElement | null;
 };
 
 const BASE_SCORE = 120;
@@ -1081,15 +1082,26 @@ const MediaViewer = ({ state, onClose }: { state: ViewerState; onClose: () => vo
     typeof window !== "undefined" && Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
 
   const getOriginTransform = useCallback(() => {
-    const rect = state.originRect;
+    const liveRect = state.originEl?.isConnected ? state.originEl.getBoundingClientRect() : null;
+    const rect = liveRect && liveRect.width > 0 && liveRect.height > 0 ? liveRect : state.originRect;
     if (!rect || typeof window === "undefined") return null;
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
-    const dx = rect.left + rect.width / 2 - vw / 2;
-    const dy = rect.top + rect.height / 2 - vh / 2;
-    const scale = Math.max(0.14, Math.min(0.85, Math.max(rect.width / Math.max(vw * 0.78, 1), rect.height / Math.max(vh * 0.65, 1))));
+
+    const panel = mediaMotionRef.current;
+    const stageCenterX = panel ? panel.offsetLeft + panel.offsetWidth / 2 : window.innerWidth / 2;
+    const stageCenterY = panel ? panel.offsetTop + panel.offsetHeight / 2 : window.innerHeight / 2;
+
+    const mediaEl = panel?.querySelector("img, video") as HTMLElement | null;
+    const mediaW = mediaEl?.offsetWidth || panel?.offsetWidth || window.innerWidth * 0.78;
+    const mediaH = mediaEl?.offsetHeight || panel?.offsetHeight || window.innerHeight * 0.65;
+
+    const dx = rect.left + rect.width / 2 - stageCenterX;
+    const dy = rect.top + rect.height / 2 - stageCenterY;
+    const scale = Math.max(
+      0.04,
+      Math.min(0.9, Math.min(rect.width / Math.max(mediaW, 1), rect.height / Math.max(mediaH, 1)))
+    );
     return { dx, dy, scale };
-  }, [state.originRect]);
+  }, [state.originEl, state.originRect]);
 
   const setChromeOpacity = useCallback((backdropOpacity: number, hudOpacity: number, durationMs = 0) => {
     const tr = durationMs > 0 ? `opacity ${durationMs}ms cubic-bezier(.16,1,.3,1)` : "none";
@@ -1168,30 +1180,33 @@ const MediaViewer = ({ state, onClose }: { state: ViewerState; onClose: () => vo
         return;
       }
 
-      const duration = mode === "swipe" ? 210 : 230;
-      setChromeOpacity(0, 0, duration);
+      if (zoomScale > 1.02) {
+        setZoomResetTick((t) => t + 1);
+      }
+
+      const origin = index === state.index ? getOriginTransform() : null;
+      const duration = origin ? 280 : mode === "swipe" ? 210 : 230;
+      setChromeOpacity(0, 0, Math.min(220, duration));
       panel.style.pointerEvents = "none";
 
-      if (mode === "swipe") {
+      if (origin) {
+        panel.style.transition = `transform ${duration}ms cubic-bezier(.22,1,.36,1), opacity 80ms ease-in ${duration - 80}ms, border-radius ${duration}ms cubic-bezier(.22,1,.36,1)`;
+        panel.style.transform = `translate3d(${origin.dx}px,${origin.dy}px,0) scale(${origin.scale})`;
+        panel.style.borderRadius = "14px";
+        panel.style.opacity = "0";
+      } else if (mode === "swipe") {
         panel.style.transition = `transform ${duration}ms cubic-bezier(.22,1,.36,1), opacity ${duration}ms ease-out`;
         panel.style.transform = `translate3d(0,${dirY * 260}px,0) scale(.78)`;
         panel.style.opacity = "0";
       } else {
-        const origin = index === state.index ? getOriginTransform() : null;
         panel.style.transition = `transform ${duration}ms cubic-bezier(.32,.72,0,1), opacity ${duration}ms ease-in, border-radius ${duration}ms ease-out`;
-        if (origin) {
-          panel.style.transform = `translate3d(${origin.dx}px,${origin.dy}px,0) scale(${origin.scale})`;
-          panel.style.borderRadius = "14px";
-          panel.style.opacity = "0";
-        } else {
-          panel.style.transform = "translate3d(0,16px,0) scale(.9)";
-          panel.style.opacity = "0";
-        }
+        panel.style.transform = "translate3d(0,16px,0) scale(.9)";
+        panel.style.opacity = "0";
       }
 
-      closeTimerRef.current = window.setTimeout(onClose, duration);
+      closeTimerRef.current = window.setTimeout(onClose, duration + 5);
     },
-    [getOriginTransform, index, onClose, setChromeOpacity, state.index]
+    [getOriginTransform, index, onClose, setChromeOpacity, state.index, zoomScale]
   );
 
   const springBack = useCallback(() => {
@@ -1306,7 +1321,8 @@ const MediaViewer = ({ state, onClose }: { state: ViewerState; onClose: () => vo
       {/* Dynamic black backdrop */}
       <div
         ref={backdropRef}
-        className="fixed inset-0 bg-black/92 backdrop-blur-sm"
+        className="fixed inset-0 bg-black/90 backdrop-blur-sm"
+        style={{ backgroundColor: "rgba(0, 0, 0, 0.92)" }}
         onClick={() => close("morph")}
       />
 
@@ -1319,14 +1335,14 @@ const MediaViewer = ({ state, onClose }: { state: ViewerState; onClose: () => vo
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center gap-2">
-          <span className="rounded-full bg-white/12 px-3 py-1 text-xs font-medium tabular-nums backdrop-blur">
+          <span className="rounded-full bg-white/15 px-3 py-1 text-xs font-medium text-white tabular-nums backdrop-blur">
             {total > 1 ? `${index + 1} / ${total}` : item.type === "video" ? "Video" : "Hình ảnh"}
           </span>
           {zoomScale > 1.03 && (
             <button
               type="button"
               onClick={() => setZoomResetTick((t) => t + 1)}
-              className="flex h-8 items-center gap-1 rounded-full bg-white/15 px-2.5 text-xs font-semibold tabular-nums backdrop-blur transition-colors hover:bg-white/25 active:scale-95"
+              className="flex h-8 items-center gap-1 rounded-full bg-white/15 px-2.5 text-xs font-semibold text-white tabular-nums backdrop-blur transition-colors hover:bg-white/25 active:scale-95"
               title="Đặt lại thu phóng"
             >
               <RotateCcw className="h-3.5 w-3.5" />
@@ -1340,7 +1356,7 @@ const MediaViewer = ({ state, onClose }: { state: ViewerState; onClose: () => vo
             download
             target="_blank"
             rel="noopener noreferrer"
-            className="flex h-10 items-center gap-1.5 rounded-full bg-white/12 px-3.5 text-xs font-semibold backdrop-blur transition-colors hover:bg-white/22"
+            className="flex h-10 items-center gap-1.5 rounded-full bg-white/15 px-3.5 text-xs font-semibold text-white backdrop-blur transition-colors hover:bg-white/25"
           >
             <Download className="h-4 w-4" />
             <span className="hidden sm:inline">Tải xuống</span>
@@ -1349,7 +1365,7 @@ const MediaViewer = ({ state, onClose }: { state: ViewerState; onClose: () => vo
             type="button"
             onClick={() => close("morph")}
             aria-label="Đóng"
-            className="flex h-10 w-10 items-center justify-center rounded-full bg-white/12 backdrop-blur transition-colors hover:bg-white/22 active:scale-95"
+            className="flex h-10 w-10 items-center justify-center rounded-full bg-white/15 text-white backdrop-blur transition-colors hover:bg-white/25 active:scale-95"
           >
             <X className="h-5 w-5" />
           </button>
@@ -1357,7 +1373,7 @@ const MediaViewer = ({ state, onClose }: { state: ViewerState; onClose: () => vo
       </div>
 
       {/* Interactive Media Stage */}
-      <div ref={mediaMotionRef} className="relative z-10 min-h-0 flex-1 overflow-hidden will-change-transform">
+      <div ref={mediaMotionRef} className="relative z-10 min-h-0 flex-1 overflow-visible will-change-transform">
         {loading && (
           <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center">
             <Loader2 className="h-10 w-10 animate-spin text-white/70" />
@@ -1522,7 +1538,7 @@ const MediaViewer = ({ state, onClose }: { state: ViewerState; onClose: () => vo
             })}
           </div>
         )}
-        <div className="mx-auto max-w-xl rounded-xl bg-white/10 px-4 py-3 text-sm backdrop-blur">
+        <div className="mx-auto max-w-xl rounded-xl border border-white/15 bg-black/60 px-4 py-3 text-sm text-white backdrop-blur-md">
           <div className="flex flex-wrap items-center justify-center gap-x-5 gap-y-1">
             <span className="flex items-center gap-1.5"><User className="h-4 w-4 text-slate-300" />{state.info.student}</span>
             <span className="flex items-center gap-1.5"><Users className="h-4 w-4 text-slate-300" />{state.info.className}</span>
@@ -2671,6 +2687,7 @@ const PublicViolationReport = () => {
       items,
       index,
       originRect,
+      originEl,
       info: {
         student: displayStudentHeading(violation),
         className: violation.violatingClass,
