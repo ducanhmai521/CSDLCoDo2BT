@@ -1991,7 +1991,13 @@ export function AIViolationInputModal({
                     </div>
                   </Collapse>
 
-                  <div className="relative flex flex-1 min-h-[260px] sm:min-h-[360px]">
+                  <div
+                    className={`relative flex flex-1 transition-[min-height,max-height] duration-300 ${EASE} ${
+                      showAdvanced
+                        ? "min-h-[96px] max-h-[120px] sm:min-h-[120px] sm:max-h-[180px]"
+                        : "min-h-[260px] max-h-[800px] sm:min-h-[360px]"
+                    }`}
+                  >
                     <Textarea
                       id="aivm-raw-text"
                       ref={textareaRef}
