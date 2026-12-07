@@ -1992,10 +1992,10 @@ export function AIViolationInputModal({
                   </Collapse>
 
                   <div
-                    className={`relative flex flex-1 transition-[min-height,max-height] duration-300 ${EASE} ${
+                    className={`relative flex flex-1 flex-col transition-[min-height] duration-300 ${EASE} ${
                       showAdvanced
-                        ? "min-h-[96px] max-h-[120px] sm:min-h-[120px] sm:max-h-[180px]"
-                        : "min-h-[260px] max-h-[800px] sm:min-h-[360px]"
+                        ? "min-h-[104px] sm:min-h-[120px]"
+                        : "min-h-[240px] sm:min-h-[340px]"
                     }`}
                   >
                     <Textarea
@@ -2004,7 +2004,7 @@ export function AIViolationInputModal({
                       placeholder={inputMode === "attendance"
                         ? `10A1: vắng An, Bình; muộn Cường\n10A2 đủ\n11A3: Huy đi muộn, mất trật tự...`
                         : `An 10A1 sai đồng phục\nBình 10A2 tóc dài\n11A4 vệ sinh bẩn...`}
-                      className={`h-full w-full resize-none rounded-xl px-3.5 py-3 text-base leading-relaxed shadow-inner transition-[border-color,box-shadow,background-color] duration-200 focus:ring-2 sm:px-4 sm:py-3.5 sm:text-[15px] ${T(
+                      className={`flex-1 min-h-0 w-full resize-none rounded-xl px-3.5 py-3 text-base leading-relaxed shadow-inner transition-[border-color,box-shadow,background-color] duration-200 focus:ring-2 sm:px-4 sm:py-3.5 sm:text-[15px] ${T(
                         "border-slate-700 bg-slate-800 text-slate-100 focus:border-blue-500/70 focus:ring-blue-500/20 placeholder:text-slate-500",
                         "border-gray-200 bg-white text-gray-900 focus:border-blue-400 focus:ring-blue-400/20 placeholder:text-gray-400"
                       )}`}
