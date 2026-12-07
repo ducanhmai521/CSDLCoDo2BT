@@ -917,6 +917,8 @@ export function AIViolationInputModal({
 
   useEffect(() => {
     if (isOpen && currentView === "input") {
+      const isDesktop = typeof window !== "undefined" && window.matchMedia?.("(pointer: fine)").matches;
+      if (!isDesktop) return;
       const focusTimer = window.setTimeout(() => textareaRef.current?.focus(), 180);
       return () => window.clearTimeout(focusTimer);
     }
@@ -1565,40 +1567,42 @@ export function AIViolationInputModal({
     setIsSubmitting(false);
   };
 
+  const handlePasteFromClipboard = async () => {
+    try {
+      const text = await navigator.clipboard?.readText();
+      if (!text || !text.trim()) {
+        toast.info("Clipboard đang trống.");
+        return;
+      }
+      setRawText((prev) => (prev.trim() ? `${prev.trimEnd()}\n${text.trim()}` : text.trim()));
+      textareaRef.current?.focus();
+    } catch {
+      toast.info("Trình duyệt chặn đọc clipboard — hãy nhấn giữ vào ô nhập để dán.");
+      textareaRef.current?.focus();
+    }
+  };
+
   /* ── Derived ── */
   const liveCount = parsedViolations.length - removingIds.length;
+  const lineCount = rawText.trim() ? rawText.trim().split(/\r?\n/).filter((l) => l.trim()).length : 0;
   const isBusy = isParsing || isSubmitting;
   const outOfAi = aiStatus !== undefined && !aiStatus.isSuperUser && aiStatus.remaining <= 0;
 
   /* ── Shared class tokens ── */
   const labelCls = `text-[10px] font-bold uppercase tracking-wide ${T("text-slate-400", "text-gray-500")}`;
-  const underlineInputCls = `peer w-full bg-transparent py-1.5 text-sm font-medium outline-none border-b transition-colors duration-200 placeholder:font-normal ${T(
+  const underlineInputCls = `peer w-full bg-transparent py-1.5 text-base sm:text-sm font-medium outline-none border-b transition-colors duration-200 placeholder:font-normal ${T(
     "border-slate-600 text-slate-100 placeholder:text-slate-500",
     "border-gray-200 text-gray-900 placeholder:text-gray-400"
   )}`;
   const underlineBarCls = `pointer-events-none absolute bottom-0 left-0 h-[2px] w-full origin-left scale-x-0 bg-blue-500 transition-transform duration-300 ${EASE} peer-focus:scale-x-100`;
-  const boxInputCls = `w-full rounded-lg border px-3 py-2 text-sm outline-none transition-[border-color,box-shadow] duration-200 focus:ring-2 ${T(
+  const boxInputCls = `w-full rounded-lg border px-3 py-2 text-base sm:text-sm outline-none transition-[border-color,box-shadow] duration-200 focus:ring-2 ${T(
     "border-slate-600 bg-slate-900/50 text-slate-100 placeholder:text-slate-500 focus:border-blue-400 focus:ring-blue-400/20",
     "border-gray-200 bg-white text-gray-900 placeholder:text-gray-400 focus:border-blue-500 focus:ring-blue-500/20"
   )}`;
 
-  const modeButtons: { mode: InputMode; title: string; sub: string; icon: React.ReactNode }[] = [
-    {
-      mode: "attendance",
-      title: "Cờ đỏ",
-      sub: "Sĩ số + Vi phạm",
-      icon: (
-        <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4" /></svg>
-      ),
-    },
-    {
-      mode: "violations",
-      title: "Trực tuần",
-      sub: "Chỉ vi phạm",
-      icon: (
-        <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" /></svg>
-      ),
-    },
+  const modeButtons: { mode: InputMode; title: string; sub: string }[] = [
+    { mode: "attendance", title: "Cờ đỏ", sub: "Sĩ số & lỗi" },
+    { mode: "violations", title: "Trực tuần", sub: "Chỉ vi phạm" },
   ];
 
   return (
@@ -1627,42 +1631,49 @@ export function AIViolationInputModal({
             e.preventDefault(); // Esc chỉ đóng danh sách gợi ý, không đóng cả modal
           }
         }}
-        className={`aivm [&>button]:hidden max-w-3xl w-[100vw] h-[100dvh] sm:h-[min(85vh,720px)] p-0 flex flex-col gap-0 border-none sm:border sm:rounded-2xl sm:shadow-2xl overflow-hidden ${T(
-          "bg-gradient-to-br from-slate-900 via-slate-800 to-slate-900",
-          "bg-gradient-to-br from-white via-cyan-50 to-blue-50"
+        className={`aivm [&>button]:hidden sm:max-w-4xl w-[100vw] h-[100dvh] sm:h-[min(92vh,840px)] p-0 flex flex-col gap-0 border-none sm:border sm:rounded-2xl sm:shadow-2xl overflow-hidden ${T(
+          "bg-slate-900 bg-gradient-to-br from-slate-900 via-slate-800 to-slate-900",
+          "bg-white bg-gradient-to-br from-white via-slate-50 to-blue-50"
         )}`}
       >
         <style>{MODAL_CSS}</style>
 
-        {/* Header */}
-        <DialogHeader className={`flex-shrink-0 px-4 py-3.5 sm:px-6 border-b backdrop-blur-md flex flex-row items-center justify-between gap-3 space-y-0 ${T("border-slate-700 bg-slate-800/50", "border-gray-100 bg-white/50")}`}>
-          <DialogTitle className={`flex min-w-0 items-center gap-3 text-base font-semibold leading-tight tracking-tight sm:text-lg ${T("text-slate-100", "text-gray-800")}`}>
-            <span
-              key={`icon-${currentView}`}
-              className={`flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-xl text-base shadow-sm animate-in fade-in zoom-in-50 duration-300 ${T("bg-blue-500/20 text-blue-300", "bg-blue-100 text-blue-600")}`}
-            >
-              {currentView === "input" ? "✦" : "✓"}
-            </span>
-            <span key={`title-${currentView}`} className="flex min-w-0 flex-col gap-1 animate-in fade-in slide-in-from-bottom-1 duration-300">
-              <span className="block">{currentView === "input" ? "Nhập liệu AI" : "Kiểm tra kết quả"}</span>
-              <span className={`block text-xs font-normal leading-snug tracking-normal ${T("text-slate-400", "text-gray-500")}`}>
-                {currentView === "input" ? (
-                  "Mô tả tự nhiên, AI sẽ chuẩn hóa giúp bạn"
-                ) : (
-                  <>
-                    <span key={liveCount} className="inline-block tabular-nums animate-in fade-in slide-in-from-bottom-1 duration-200">{liveCount}</span>{" "}
-                    mục đang chờ kiểm tra
-                  </>
-                )}
+        {/* Simple 1-line Header */}
+        <DialogHeader
+          className={`flex-shrink-0 px-4 py-2.5 sm:px-5 border-b flex flex-row items-center justify-between gap-3 space-y-0 ${T("border-slate-700 bg-slate-800", "border-gray-200 bg-white")}`}
+          style={{ paddingTop: "max(0.625rem, env(safe-area-inset-top))" }}
+        >
+          <DialogTitle className={`min-w-0 truncate text-[15px] font-semibold leading-tight tracking-tight sm:text-base ${T("text-slate-100", "text-gray-900")}`}>
+            {currentView === "input" ? (
+              "Nhập liệu AI"
+            ) : (
+              <span>
+                Kiểm tra kết quả{" "}
+                <span className={`font-normal tabular-nums ${T("text-slate-400", "text-gray-500")}`}>
+                  ({liveCount} mục)
+                </span>
               </span>
-            </span>
+            )}
           </DialogTitle>
-          <DialogClose
-            aria-label="Đóng"
-            className={`flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full transition-[background-color,transform] duration-200 hover:rotate-90 active:scale-90 ${T("bg-slate-700 hover:bg-slate-600", "bg-gray-100 hover:bg-gray-200")}`}
-          >
-            <svg className={`h-4 w-4 ${T("text-slate-400", "text-gray-500")}`} fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" /></svg>
-          </DialogClose>
+          <div className="flex flex-shrink-0 items-center gap-2">
+            {currentView === "input" && aiStatus !== undefined && (
+              <span
+                className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium tabular-nums ${
+                  outOfAi
+                    ? T("bg-red-500/15 text-red-300 border-red-500/30", "bg-red-50 text-red-600 border-red-200")
+                    : T("bg-blue-500/15 text-blue-300 border-blue-500/30", "bg-blue-50 text-blue-600 border-blue-200")
+                }`}
+              >
+                AI: {aiStatus.isSuperUser ? "vô hạn" : `${aiStatus.remaining} lượt`}
+              </span>
+            )}
+            <DialogClose
+              aria-label="Đóng"
+              className={`flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full transition-[background-color,transform] duration-200 active:scale-90 ${T("bg-slate-700/80 hover:bg-slate-600", "bg-gray-100 hover:bg-gray-200")}`}
+            >
+              <svg className={`h-4 w-4 ${T("text-slate-300", "text-gray-600")}`} fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" /></svg>
+            </DialogClose>
+          </div>
         </DialogHeader>
 
         {/* Thanh tiến trình bất định khi đang gọi AI / gửi */}
@@ -1671,22 +1682,26 @@ export function AIViolationInputModal({
         </div>
 
         {/* Body */}
-        <div ref={bodyRef} className="flex-1 overflow-y-auto overscroll-contain scroll-smooth px-4 py-4 sm:px-6">
+        <div ref={bodyRef} className="flex-1 min-h-0 overflow-y-auto overscroll-contain scroll-smooth px-3.5 py-3 sm:px-5 sm:py-4">
           <div
-            className={`min-h-full transition-[opacity,transform] duration-150 ease-in ${isLeaving
+            className={`${currentView === "input" ? "h-full flex flex-col" : "min-h-full"} transition-[opacity,transform] duration-150 ease-in ${isLeaving
               ? `opacity-0 ${navDir === "forward" ? "-translate-x-3" : "translate-x-3"}`
               : "opacity-100 translate-x-0"
               }`}
           >
             {currentView === "input" ? (
-              <div className={`flex min-h-full flex-col gap-5 pb-4 animate-in fade-in duration-300 ${navDir === "back" ? "slide-in-from-left-4" : "slide-in-from-bottom-2"}`}>
-                {/* Mode Selection - viên thuốc trượt */}
-                <div className={`relative grid grid-cols-2 rounded-2xl p-1 ${T("bg-slate-800/80", "bg-slate-100/80")}`} role="tablist" aria-label="Chế độ nhập">
+              <div className={`flex flex-1 min-h-0 flex-col gap-3 animate-in fade-in duration-300 ${navDir === "back" ? "slide-in-from-left-4" : "slide-in-from-bottom-2"}`}>
+                {/* Sleek 1-line Mode Selection (no icon boxes) */}
+                <div
+                  className={`relative grid flex-shrink-0 grid-cols-2 rounded-xl border p-1 ${T("border-slate-700 bg-slate-900/90", "border-slate-200 bg-slate-200/80")}`}
+                  role="tablist"
+                  aria-label="Chế độ nhập"
+                >
                   <span
                     aria-hidden="true"
-                    className={`absolute bottom-1 left-1 top-1 w-[calc(50%-4px)] rounded-xl shadow-sm transition-transform duration-300 ${EASE} ${inputMode === "violations" ? "translate-x-full" : "translate-x-0"} ${T("bg-blue-500/20 ring-1 ring-blue-400/20", "bg-white")}`}
+                    className={`absolute bottom-1 left-1 top-1 w-[calc(50%-4px)] rounded-lg shadow-sm transition-transform duration-300 ${EASE} ${inputMode === "violations" ? "translate-x-full" : "translate-x-0"} ${T("bg-blue-500", "bg-blue-600")}`}
                   />
-                  {modeButtons.map(({ mode, title, sub, icon }) => {
+                  {modeButtons.map(({ mode, title, sub }) => {
                     const active = inputMode === mode;
                     return (
                       <button
@@ -1695,62 +1710,85 @@ export function AIViolationInputModal({
                         role="tab"
                         aria-selected={active}
                         onClick={() => setInputMode(mode)}
-                        className={`relative z-10 flex items-center justify-center gap-2 rounded-xl p-3 transition-[color,transform] duration-300 active:scale-[0.97] ${active
-                          ? T("text-blue-300", "text-blue-700")
-                          : T("text-slate-400 hover:text-slate-200", "text-gray-500 hover:text-gray-700")
-                          }`}
+                        className={`relative z-10 flex items-center justify-center rounded-lg px-2 py-2 text-xs sm:text-sm font-semibold transition-colors duration-200 active:scale-[0.98] ${
+                          active
+                            ? "text-white"
+                            : T("text-slate-400 hover:text-slate-200", "text-slate-600 hover:text-slate-900")
+                        }`}
                       >
-                        <div className={`rounded-lg p-1.5 transition-colors duration-300 ${active ? T("bg-blue-500/30", "bg-blue-100") : T("bg-slate-700", "bg-gray-200")}`}>
-                          {icon}
-                        </div>
-                        <div className="text-center">
-                          <span className="block text-sm font-bold">{title}</span>
-                          <span className="mt-0.5 block text-[10px] opacity-80">{sub}</span>
-                        </div>
+                        <span>{title}</span>
+                        <span className={`ml-1 text-[11px] font-normal ${active ? "text-blue-100" : "opacity-75"}`}>· {sub}</span>
                       </button>
                     );
                   })}
                 </div>
 
-                {/* Text Input */}
-                <div className="flex flex-1 flex-col space-y-2">
-                  <div className="flex items-center justify-between">
-                    <label htmlFor="aivm-raw-text" className={`text-sm font-semibold ${T("text-slate-300", "text-gray-700")}`}>Nội dung báo cáo</label>
-                    <div className="flex gap-2">
-                      {aiStatus !== undefined && (
-                        <span className={`rounded-full border px-2 py-0.5 text-[10px] tabular-nums transition-colors duration-300 ${outOfAi ? T("bg-red-500/20 text-red-400 border-red-500/30", "bg-red-50 text-red-500 border-red-100") : T("bg-blue-500/20 text-blue-400 border-blue-500/30", "bg-blue-50 text-blue-500 border-blue-100")}`}>
-                          AI: {aiStatus.isSuperUser ? "vô hạn" : `${aiStatus.remaining} lượt`}
-                        </span>
+                {/* Text Input (maximized height) */}
+                <div className="flex flex-1 min-h-0 flex-col gap-2">
+                  <div className="flex flex-shrink-0 items-center justify-between gap-2 px-0.5">
+                    <label htmlFor="aivm-raw-text" className={`text-xs font-medium tabular-nums ${T("text-slate-400", "text-gray-500")}`}>
+                      {rawText.trim() ? `${lineCount} dòng · ${rawText.length} ký tự` : "Nhập hoặc dán danh sách báo cáo"}
+                    </label>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={handlePasteFromClipboard}
+                        disabled={isParsing || isSubmitting}
+                        className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition active:scale-95 ${T(
+                          "border-slate-700 bg-slate-800/80 text-slate-300 hover:border-blue-500/50 hover:text-blue-300",
+                          "border-gray-200 bg-white text-gray-600 hover:border-blue-300 hover:text-blue-600"
+                        )}`}
+                      >
+                        Dán
+                      </button>
+                      {rawText.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRawText("");
+                            textareaRef.current?.focus();
+                          }}
+                          disabled={isParsing || isSubmitting}
+                          className={`rounded-lg px-2 py-1 text-xs font-medium transition active:scale-95 ${T(
+                            "text-slate-400 hover:bg-slate-800 hover:text-red-400",
+                            "text-gray-500 hover:bg-red-50 hover:text-red-600"
+                          )}`}
+                        >
+                          Xóa
+                        </button>
                       )}
-                      <span className={`rounded-full border px-2 py-0.5 text-[10px] tabular-nums ${T("text-slate-400 bg-slate-800 border-slate-700", "text-gray-400 bg-white border-gray-200")}`}>{rawText.length} ký tự</span>
                     </div>
                   </div>
-                  <div className="flex items-center gap-2 overflow-x-auto pb-0.5">
-                    <span className={`shrink-0 text-[11px] ${T("text-slate-500", "text-gray-400")}`}>Gợi ý:</span>
-                    {quickInputExamples.map((example) => (
-                      <button
-                        key={example.label}
-                        type="button"
-                        onClick={() => {
-                          setRawText(example.value);
-                          textareaRef.current?.focus();
-                        }}
-                        className={`shrink-0 rounded-full border px-2.5 py-1 text-[11px] transition-[color,border-color,transform] duration-200 hover:-translate-y-0.5 active:scale-95 ${T("border-slate-700 bg-slate-800/70 text-slate-300 hover:border-blue-500/50 hover:text-blue-300", "border-gray-200 bg-white/80 text-gray-600 hover:border-blue-300 hover:text-blue-600")}`}
-                      >
-                        {example.label}
-                      </button>
-                    ))}
-                  </div>
-                  <div className="relative flex min-h-[200px] flex-1 sm:min-h-[250px]">
+
+                  <Collapse open={!rawText.trim()}>
+                    <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+                      <span className={`shrink-0 text-[11px] ${T("text-slate-500", "text-gray-400")}`}>Mẫu:</span>
+                      {quickInputExamples.map((example) => (
+                        <button
+                          key={example.label}
+                          type="button"
+                          onClick={() => {
+                            setRawText(example.value);
+                            textareaRef.current?.focus();
+                          }}
+                          className={`shrink-0 rounded-full border px-2.5 py-1 text-[11px] transition-[color,border-color,transform] duration-200 active:scale-95 ${T("border-slate-700 bg-slate-800/70 text-slate-300 hover:border-blue-500/50 hover:text-blue-300", "border-gray-200 bg-white/80 text-gray-600 hover:border-blue-300 hover:text-blue-600")}`}
+                        >
+                          {example.label}
+                        </button>
+                      ))}
+                    </div>
+                  </Collapse>
+
+                  <div className="relative flex flex-1 min-h-[280px] sm:min-h-[380px]">
                     <Textarea
                       id="aivm-raw-text"
                       ref={textareaRef}
                       placeholder={inputMode === "attendance"
-                        ? `10A1: vắng An, Bình; muộn Cường...\n10A2 đủ...`
-                        : `An 10A1 sai dp\nBình 10A2 tóc...`}
-                      className={`h-full w-full resize-none rounded-xl p-4 text-sm leading-relaxed shadow-inner transition-[border-color,box-shadow,background-color] duration-300 focus:ring-2 md:text-base ${T(
-                        "border-slate-700 bg-slate-800/80 text-slate-200 focus:border-blue-500/70 focus:ring-blue-500/20 placeholder:text-slate-500",
-                        "border-gray-200 bg-white/80 text-gray-900 focus:border-blue-400 focus:ring-blue-400/20 placeholder:text-gray-400"
+                        ? `10A1: vắng An, Bình; muộn Cường\n10A2 đủ\n11A3: Huy đi muộn, mất trật tự...`
+                        : `An 10A1 sai đồng phục\nBình 10A2 tóc dài\n11A4 vệ sinh bẩn...`}
+                      className={`h-full w-full resize-none rounded-xl px-3.5 py-3 text-base leading-relaxed shadow-inner transition-[border-color,box-shadow,background-color] duration-200 focus:ring-2 sm:px-4 sm:py-3.5 sm:text-[15px] ${T(
+                        "border-slate-700 bg-slate-800 text-slate-100 focus:border-blue-500/70 focus:ring-blue-500/20 placeholder:text-slate-500",
+                        "border-gray-200 bg-white text-gray-900 focus:border-blue-400 focus:ring-blue-400/20 placeholder:text-gray-400"
                       )}`}
                       value={rawText}
                       onChange={(e) => setRawText(e.target.value)}
@@ -1765,14 +1803,14 @@ export function AIViolationInputModal({
 
                 {/* Advanced Options */}
                 {(myProfile?.role === "gradeManager" || myProfile?.isSuperUser) && (
-                  <div className={`overflow-hidden rounded-xl border ${T("border-slate-700 bg-slate-800", "border-gray-200 bg-white")}`}>
+                  <div className={`flex-shrink-0 overflow-hidden rounded-xl border ${T("border-slate-700 bg-slate-800", "border-gray-200 bg-white")}`}>
                     <button
                       type="button"
                       onClick={() => setShowAdvanced((s) => !s)}
                       aria-expanded={showAdvanced}
-                      className={`flex w-full items-center justify-between p-3 text-xs font-semibold transition-colors duration-200 ${T("text-slate-400 hover:bg-slate-700", "text-gray-600 hover:bg-gray-50")}`}
+                      className={`flex w-full items-center justify-between px-3 py-2 text-xs font-medium transition-colors duration-200 ${T("text-slate-400 hover:bg-slate-700", "text-gray-600 hover:bg-gray-50")}`}
                     >
-                      <span>Cài đặt nâng cao (Ngày/Người báo cáo)</span>
+                      <span>Cài đặt nâng cao (Ngày / Người báo cáo)</span>
                       <Chevron open={showAdvanced} />
                     </button>
 
@@ -2187,13 +2225,14 @@ export function AIViolationInputModal({
         {/* Footer */}
         <div
           key={`footer-${currentView}`}
-          className={`z-20 flex flex-shrink-0 flex-col gap-3 border-t p-4 shadow-[0_-5px_15px_rgba(0,0,0,0.02)] animate-in fade-in duration-300 sm:flex-row ${T("border-slate-700 bg-slate-800", "border-gray-100 bg-white")}`}
+          className={`z-20 flex flex-shrink-0 flex-row items-center gap-2 border-t px-3.5 py-2.5 sm:px-5 sm:py-3 shadow-[0_-5px_15px_rgba(0,0,0,0.02)] animate-in fade-in duration-300 ${T("border-slate-700 bg-slate-800", "border-gray-100 bg-white")}`}
+          style={{ paddingBottom: "max(0.625rem, env(safe-area-inset-bottom))" }}
         >
           {currentView === "input" ? (
             <>
               <Button
                 variant="ghost"
-                className={`w-full active:scale-[0.97] sm:w-auto ${T("text-slate-400 hover:text-slate-200 hover:bg-slate-700", "text-gray-600")}`}
+                className={`hidden sm:inline-flex active:scale-[0.97] ${T("text-slate-400 hover:text-slate-200 hover:bg-slate-700", "text-gray-600")}`}
                 onClick={() => handleOpenChange(false)}
               >
                 Hủy
@@ -2208,7 +2247,7 @@ export function AIViolationInputModal({
                     changeView("results");
                   }}
                   variant="outline"
-                  className={`flex-1 transition-transform active:scale-[0.97] sm:flex-none ${T("border-slate-600 text-slate-300 hover:bg-slate-700", "border-gray-300 text-gray-700")}`}
+                  className={`h-10 flex-1 transition-transform active:scale-[0.97] sm:h-9 sm:flex-none ${T("border-slate-600 text-slate-300 hover:bg-slate-700", "border-gray-300 text-gray-700")}`}
                   disabled={isSubmitting || isParsing}
                 >
                   Nhập thủ công
@@ -2216,7 +2255,7 @@ export function AIViolationInputModal({
                 <Button
                   onClick={handleParse}
                   disabled={isParsing || isSubmitting || !allStudents || outOfAi}
-                  className={`flex-1 bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-lg transition-[box-shadow,transform,opacity] duration-300 active:scale-[0.97] sm:flex-none ${T("shadow-blue-500/20 hover:shadow-blue-500/30", "shadow-blue-200 hover:shadow-blue-300")}`}
+                  className={`h-10 flex-1 bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-lg transition-[box-shadow,transform,opacity] duration-300 active:scale-[0.97] sm:h-9 sm:flex-none ${T("shadow-blue-500/20 hover:shadow-blue-500/30", "shadow-blue-200 hover:shadow-blue-300")}`}
                 >
                   <span className="flex items-center justify-center gap-2">
                     {isParsing ? (
@@ -2240,16 +2279,16 @@ export function AIViolationInputModal({
                 variant="outline"
                 onClick={handleBackToInput}
                 disabled={isSubmitting}
-                className={`w-full active:scale-[0.97] sm:w-auto ${T("border-slate-600 text-slate-300 hover:bg-slate-700", "border-gray-200")}`}
+                className={`h-10 flex-shrink-0 px-3 active:scale-[0.97] sm:h-9 ${T("border-slate-600 text-slate-300 hover:bg-slate-700", "border-gray-200")}`}
               >
-                ← Quay lại
+                ←<span className="ml-1 hidden sm:inline">Quay lại</span>
               </Button>
-              <div className="flex w-full gap-2 sm:ml-auto sm:w-auto">
+              <div className="flex min-w-0 flex-1 gap-2 sm:ml-auto sm:flex-none">
                 {inputMode === "attendance" && (
                   <Button
                     onClick={handleSubmitAndCopy}
                     disabled={isSubmitting || parsedViolations.length === 0 || removingIds.length > 0}
-                    className={`flex-1 border active:scale-[0.97] ${T("bg-indigo-500/20 text-indigo-300 hover:bg-indigo-500/30 border-indigo-500/30", "bg-indigo-50 text-indigo-700 hover:bg-indigo-100 border-indigo-200")}`}
+                    className={`h-10 flex-1 border px-3 active:scale-[0.97] sm:h-9 sm:flex-none ${T("bg-indigo-500/20 text-indigo-300 hover:bg-indigo-500/30 border-indigo-500/30", "bg-indigo-50 text-indigo-700 hover:bg-indigo-100 border-indigo-200")}`}
                   >
                     Gửi & Copy
                   </Button>
@@ -2257,7 +2296,7 @@ export function AIViolationInputModal({
                 <Button
                   onClick={() => handleSubmit()}
                   disabled={isSubmitting || parsedViolations.length === 0 || removingIds.length > 0}
-                  className={`flex-1 bg-gradient-to-r from-green-600 to-emerald-600 text-white shadow-lg transition-[box-shadow,transform,opacity] duration-300 active:scale-[0.97] sm:flex-none ${submitDone ? "disabled:!opacity-100" : ""} ${T("shadow-green-500/20 hover:shadow-green-500/30", "shadow-green-200 hover:shadow-green-300")}`}
+                  className={`h-10 flex-1 bg-gradient-to-r from-green-600 to-emerald-600 px-3.5 text-white shadow-lg transition-[box-shadow,transform,opacity] duration-300 active:scale-[0.97] sm:h-9 sm:flex-none ${submitDone ? "disabled:!opacity-100" : ""} ${T("shadow-green-500/20 hover:shadow-green-500/30", "shadow-green-200 hover:shadow-green-300")}`}
                 >
                   <span className="flex items-center justify-center gap-2">
                     {submitDone ? (
@@ -2271,7 +2310,7 @@ export function AIViolationInputModal({
                         Đang gửi...
                       </>
                     ) : (
-                      <span className="tabular-nums">Gửi báo cáo ({liveCount})</span>
+                      <span className="tabular-nums">Gửi ({liveCount})</span>
                     )}
                   </span>
                 </Button>

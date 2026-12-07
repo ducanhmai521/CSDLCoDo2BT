@@ -9,12 +9,12 @@ import {
   startOfDay,
 } from "date-fns";
 import { vi } from "date-fns/locale";
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ChangeEvent, KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent, ReactNode } from "react";
 import {
   ChevronDown, ChevronLeft, ChevronRight, Eye, EyeOff, Calendar, AlertCircle, AlertTriangle,
   FileText, Loader2, Trophy, X, User, Users, FileWarning, Download, ShieldCheck, Shield, Award,
-  Moon, Sun, Play, Paperclip, ArrowUp
+  Moon, Sun, Play, Paperclip, ArrowUp, Search, ArrowUpDown, RotateCcw, ArrowUpRight
 } from "lucide-react";
 import { useLocation, useNavigate } from "react-router-dom";
 
@@ -35,11 +35,13 @@ type WeeklyRank = {
   tone: "excellent" | "good" | "fair" | "needsWork";
 };
 
+type OriginRect = { left: number; top: number; width: number; height: number };
 type EvidenceItem = { url: string; type: "image" | "video" };
 type ViewerState = {
   items: EvidenceItem[];
   index: number;
   info: { student: string; className: string; details: string };
+  originRect?: OriginRect;
 };
 
 const BASE_SCORE = 120;
@@ -146,11 +148,19 @@ const styles = `
 /* Motion */
 @keyframes pr-fade{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
 @keyframes pr-fade-out{to{opacity:0}}
+@keyframes pr-tab-from-right{from{opacity:0;transform:translateX(14px)}to{opacity:1;transform:none}}
+@keyframes pr-tab-from-left{from{opacity:0;transform:translateX(-14px)}to{opacity:1;transform:none}}
+@keyframes pr-img-in-right{from{opacity:.45;transform:translateX(28px)}to{opacity:1;transform:none}}
+@keyframes pr-img-in-left{from{opacity:.45;transform:translateX(-28px)}to{opacity:1;transform:none}}
 @keyframes pr-pop{from{opacity:0;transform:scale(.96) translateY(8px)}to{opacity:1;transform:none}}
 @keyframes pr-sheet{from{opacity:0;transform:translateY(32px)}to{opacity:1;transform:none}}
 @keyframes pr-shimmer{0%{background-position:-420px 0}100%{background-position:420px 0}}
 @keyframes pr-progress{0%{transform:translateX(-100%)}100%{transform:translateX(250%)}}
-.pr-root .anim-tab{animation:pr-fade .26s ease-out both}
+.pr-root .anim-tab{animation:pr-fade .24s cubic-bezier(.16,1,.3,1) both}
+.pr-root .anim-tab-right{animation:pr-tab-from-right .24s cubic-bezier(.16,1,.3,1) both}
+.pr-root .anim-tab-left{animation:pr-tab-from-left .24s cubic-bezier(.16,1,.3,1) both}
+.pr-root .anim-img-right{animation:pr-img-in-right .22s cubic-bezier(.16,1,.3,1) both}
+.pr-root .anim-img-left{animation:pr-img-in-left .22s cubic-bezier(.16,1,.3,1) both}
 .pr-root .anim-backdrop{animation:pr-fade .18s ease-out both}
 .pr-root .anim-backdrop.closing{animation:pr-fade-out .16s ease-in both}
 .pr-root .anim-panel{animation:pr-sheet .28s cubic-bezier(.2,.8,.2,1) both}
@@ -216,6 +226,24 @@ function writeStored(key: string, value: string) {
 
 function normalizeVi(text: string) {
   return text.toLowerCase().normalize("NFC");
+}
+
+function foldVi(text: string) {
+  return text
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/đ/g, "d")
+    .replace(/Đ/g, "D")
+    .toLowerCase();
+}
+
+const SHORT_WEEKDAYS = ["CN", "T2", "T3", "T4", "T5", "T6", "T7"] as const;
+function shortWeekdayDate(ts: number): { day: string; date: string } {
+  const d = new Date(ts);
+  return {
+    day: SHORT_WEEKDAYS[d.getDay()],
+    date: format(d, "dd/MM"),
+  };
 }
 
 function categorizeViolation(violationType?: string, details?: string): TuCategoryId | null {
@@ -554,9 +582,11 @@ const DetailItem = ({
 const ViolationRow = memo(function ViolationRow({
   violation,
   onOpenEvidence,
+  compactDateColumn = false,
 }: {
   violation: any;
-  onOpenEvidence: (v: any, url: string) => void;
+  onOpenEvidence: (v: any, url: string, originEl?: HTMLElement | null) => void;
+  compactDateColumn?: boolean;
 }) {
   const [open, setOpen] = useState(false);
 
@@ -572,6 +602,7 @@ const ViolationRow = memo(function ViolationRow({
   const category = categorizeViolation(violation.violationType, violation.details);
   const severe = isSevereViolation(violation);
   const points = Number(violation.points) || 0;
+  const wd = compactDateColumn && timestamp ? shortWeekdayDate(timestamp) : null;
 
   const toggle = () => setOpen((v) => !v);
   const onKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
@@ -592,8 +623,14 @@ const ViolationRow = memo(function ViolationRow({
         onKeyDown={onKeyDown}
         className="row-hover group flex cursor-pointer select-none items-center gap-3 px-3 py-3 sm:gap-4 sm:px-4"
       >
-        <div className="flex min-w-[2.9rem] flex-col items-center gap-1">
-          <span className="text-xs font-bold tabular-nums t2 sm:text-sm">{violation.violatingClass}</span>
+        <div className={`flex flex-col items-center gap-1 ${wd ? "min-w-[3.4rem]" : "min-w-[2.9rem]"}`}>
+          {wd ? (
+            <span className="whitespace-nowrap text-[11px] font-bold tabular-nums t2 sm:text-xs">
+              {wd.day} · {wd.date}
+            </span>
+          ) : (
+            <span className="text-xs font-bold tabular-nums t2 sm:text-sm">{violation.violatingClass}</span>
+          )}
           <span className={`chip tone-${pointsTone(points)} inline-flex h-5 min-w-[1.9rem] items-center justify-center rounded-md px-1.5 text-[10px] font-bold tabular-nums`}>
             {points > 0 ? `-${points}` : points}
           </span>
@@ -606,6 +643,9 @@ const ViolationRow = memo(function ViolationRow({
             <span className="truncate text-xs tm">{violation.violationType || "Vi phạm khác"}</span>
             <ReporterBadge violation={violation} compact />
           </div>
+          {hasDetails && !open && (
+            <p className="truncate text-[11px] tf">{violation.details}</p>
+          )}
         </div>
 
         {evidenceUrls.length > 0 && (
@@ -615,7 +655,7 @@ const ViolationRow = memo(function ViolationRow({
                 <button
                   key={`${url}-${i}`}
                   type="button"
-                  onClick={() => onOpenEvidence(violation, url)}
+                  onClick={(e) => onOpenEvidence(violation, url, e.currentTarget)}
                   className="s3 bd h-10 w-10 overflow-hidden rounded-lg border transition-transform hover:scale-105 active:scale-95"
                   title="Xem bằng chứng"
                   aria-label={`Xem bằng chứng ${i + 1}`}
@@ -667,21 +707,67 @@ const ViolationRow = memo(function ViolationRow({
           )}
           <DetailItem icon={<Eye className="h-4 w-4" />} label="Bằng chứng" wide={!reporterName}>
             {evidenceUrls.length > 0 ? (
-              <div className="flex flex-wrap gap-2 pt-0.5">
-                {evidenceUrls.map((url, i) => (
-                  <button
-                    key={`${url}-${i}`}
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onOpenEvidence(violation, url);
-                    }}
-                    className="chip tone-indigo inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-transform active:scale-95"
-                  >
-                    {isVideoUrl(url) ? <Play className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-                    Xem bằng chứng {i + 1}
-                  </button>
-                ))}
+              <div className="flex flex-wrap gap-2 pt-1">
+                {evidenceUrls.map((url, i) => {
+                  const isImg = isImageUrl(url);
+                  const isVid = isVideoUrl(url);
+                  if (isImg) {
+                    return (
+                      <button
+                        key={`${url}-${i}`}
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onOpenEvidence(violation, url, e.currentTarget);
+                        }}
+                        aria-label={`Xem bằng chứng ${i + 1}`}
+                        className="s3 bd group relative h-16 w-16 overflow-hidden rounded-xl border transition-transform hover:scale-[1.03] active:scale-95 sm:h-20 sm:w-20"
+                      >
+                        <img
+                          src={url}
+                          alt={`Bằng chứng ${i + 1}`}
+                          loading="lazy"
+                          decoding="async"
+                          className="h-full w-full object-cover"
+                        />
+                        <span className="absolute bottom-1 right-1 rounded bg-black/60 px-1 py-0.5 text-[10px] font-semibold leading-none text-white tabular-nums">
+                          {i + 1}
+                        </span>
+                      </button>
+                    );
+                  }
+                  if (isVid) {
+                    return (
+                      <button
+                        key={`${url}-${i}`}
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onOpenEvidence(violation, url, e.currentTarget);
+                        }}
+                        aria-label={`Xem video bằng chứng ${i + 1}`}
+                        className="bd group relative flex h-16 w-16 flex-col items-center justify-center gap-1 overflow-hidden rounded-xl border bg-slate-900 text-white transition-transform hover:scale-[1.03] active:scale-95 sm:h-20 sm:w-20"
+                      >
+                        <Play className="h-5 w-5 fill-white/90" />
+                        <span className="text-[10px] font-medium text-white/80">Video {i + 1}</span>
+                      </button>
+                    );
+                  }
+                  return (
+                    <button
+                      key={`${url}-${i}`}
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onOpenEvidence(violation, url, e.currentTarget);
+                      }}
+                      className="chip tone-indigo inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-transform active:scale-95"
+                    >
+                      <Eye className="h-3.5 w-3.5" />
+                      Tệp {i + 1}
+                    </button>
+                  );
+                })}
               </div>
             ) : (
               <span className="italic tf">Không có bằng chứng đính kèm</span>
@@ -694,18 +780,58 @@ const ViolationRow = memo(function ViolationRow({
 });
 
 /* ============================================================================
- * MEDIA VIEWER (pointer-based zoom/pan, pinch, double-tap, keyboard, gallery)
+ * MEDIA VIEWER (morph FLIP, backdrop tap, swipe dismiss/nav, pinch/double-tap zoom)
  * ========================================================================== */
 
-const ZoomableImage = ({ src, onLoad, onError }: { src: string; onLoad: () => void; onError: () => void }) => {
+const ZoomableImage = ({
+  src,
+  onLoad,
+  onError,
+  onZoomChange,
+  onBackdropTap,
+  onMediaSingleTap,
+  onDragX,
+  onDragXEnd,
+  onDragY,
+  onDragYEnd,
+  onDragCancel,
+  canSwipeX,
+  resetSignal,
+}: {
+  src: string;
+  onLoad: () => void;
+  onError: () => void;
+  onZoomChange: (scale: number) => void;
+  onBackdropTap: () => void;
+  onMediaSingleTap: () => void;
+  onDragX: (dx: number) => void;
+  onDragXEnd: (dx: number, vx: number) => void;
+  onDragY: (dx: number, dy: number) => void;
+  onDragYEnd: (dy: number, vy: number) => void;
+  onDragCancel: () => void;
+  canSwipeX: boolean;
+  resetSignal: number;
+}) => {
   const wrapRef = useRef<HTMLDivElement>(null);
   const innerRef = useRef<HTMLDivElement>(null);
+  const imgRef = useRef<HTMLImageElement>(null);
   const tf = useRef({ scale: 1, x: 0, y: 0 });
   const pointers = useRef(new Map<number, { x: number; y: number }>());
   const pinchDist = useRef(0);
   const lastTap = useRef({ t: 0, x: 0, y: 0 });
+  const singleTapTimer = useRef<number>(0);
   const lastType = useRef("mouse");
   const moved = useRef(false);
+  const gesture = useRef<{
+    active: boolean;
+    axis: "x" | "y" | null;
+    startX: number;
+    startY: number;
+    startTime: number;
+    startedOnMedia: boolean;
+    dx: number;
+    dy: number;
+  }>({ active: false, axis: null, startX: 0, startY: 0, startTime: 0, startedOnMedia: false, dx: 0, dy: 0 });
   const raf = useRef(0);
   const [grabbing, setGrabbing] = useState(false);
   const [zoomed, setZoomed] = useState(false);
@@ -716,7 +842,7 @@ const ZoomableImage = ({ src, onLoad, onError }: { src: string; onLoad: () => vo
       const el = innerRef.current;
       if (!el) return;
       const { x, y, scale } = tf.current;
-      el.style.transition = animated ? "transform .22s cubic-bezier(.2,.8,.2,1)" : "none";
+      el.style.transition = animated ? "transform .24s cubic-bezier(.16,1,.3,1)" : "none";
       el.style.transform = `translate3d(${x}px,${y}px,0) scale(${scale})`;
     });
   }, []);
@@ -734,14 +860,16 @@ const ZoomableImage = ({ src, onLoad, onError }: { src: string; onLoad: () => vo
       cur.x = cx - (cx - cur.x) * ratio;
       cur.y = cy - (cy - cur.y) * ratio;
       cur.scale = s;
-      if (s === 1) {
+      if (s <= 1.01) {
+        cur.scale = 1;
         cur.x = 0;
         cur.y = 0;
       }
-      setZoomed(s > 1);
+      setZoomed(cur.scale > 1);
+      onZoomChange(cur.scale);
       paint(animated);
     },
-    [paint]
+    [onZoomChange, paint]
   );
 
   const toggleZoom = useCallback(
@@ -751,6 +879,14 @@ const ZoomableImage = ({ src, onLoad, onError }: { src: string; onLoad: () => vo
     },
     [zoomAt]
   );
+
+  useEffect(() => {
+    if (resetSignal === 0) return;
+    tf.current = { scale: 1, x: 0, y: 0 };
+    setZoomed(false);
+    onZoomChange(1);
+    paint(true);
+  }, [resetSignal, onZoomChange, paint]);
 
   // Wheel phải là non-passive để preventDefault -> dùng native listener
   useEffect(() => {
@@ -764,21 +900,60 @@ const ZoomableImage = ({ src, onLoad, onError }: { src: string; onLoad: () => vo
     return () => el.removeEventListener("wheel", onWheel);
   }, [zoomAt]);
 
-  useEffect(() => () => cancelAnimationFrame(raf.current), []);
+  useEffect(() => () => {
+    cancelAnimationFrame(raf.current);
+    window.clearTimeout(singleTapTimer.current);
+  }, []);
 
   const endPointer = (e: ReactPointerEvent<HTMLDivElement>) => {
     pointers.current.delete(e.pointerId);
     pinchDist.current = 0;
     if (pointers.current.size === 0) setGrabbing(false);
 
-    if (e.type === "pointerup" && e.pointerType === "touch" && !moved.current) {
-      const now = Date.now();
-      const lt = lastTap.current;
-      if (now - lt.t < 300 && Math.hypot(e.clientX - lt.x, e.clientY - lt.y) < 30) {
-        toggleZoom(e.clientX, e.clientY);
-        lastTap.current = { t: 0, x: 0, y: 0 };
-      } else {
-        lastTap.current = { t: now, x: e.clientX, y: e.clientY };
+    const g = gesture.current;
+    if (g.active && pointers.current.size === 0) {
+      const axis = g.axis;
+      const dx = g.dx;
+      const dy = g.dy;
+      const elapsed = Math.max(16, performance.now() - g.startTime);
+      g.active = false;
+      g.axis = null;
+
+      if (e.type === "pointercancel") {
+        if (axis) onDragCancel();
+        return;
+      }
+
+      if (axis === "y") {
+        onDragYEnd(dy, dy / elapsed);
+        return;
+      }
+      if (axis === "x") {
+        onDragXEnd(dx, dx / elapsed);
+        return;
+      }
+    }
+
+    if (e.type === "pointerup" && !moved.current) {
+      const startedOnMedia = g.startedOnMedia;
+      if (!startedOnMedia) {
+        onBackdropTap();
+        return;
+      }
+      if (e.pointerType === "touch") {
+        const now = Date.now();
+        const lt = lastTap.current;
+        if (now - lt.t < 280 && Math.hypot(e.clientX - lt.x, e.clientY - lt.y) < 30) {
+          window.clearTimeout(singleTapTimer.current);
+          toggleZoom(e.clientX, e.clientY);
+          lastTap.current = { t: 0, x: 0, y: 0 };
+        } else {
+          lastTap.current = { t: now, x: e.clientX, y: e.clientY };
+          window.clearTimeout(singleTapTimer.current);
+          singleTapTimer.current = window.setTimeout(() => {
+            onMediaSingleTap();
+          }, 260);
+        }
       }
     }
   };
@@ -787,15 +962,31 @@ const ZoomableImage = ({ src, onLoad, onError }: { src: string; onLoad: () => vo
     <div
       ref={wrapRef}
       className="flex h-full w-full select-none items-center justify-center overflow-hidden"
-      style={{ touchAction: "none", cursor: zoomed ? (grabbing ? "grabbing" : "grab") : "zoom-in" }}
+      style={{ touchAction: "none", cursor: zoomed ? (grabbing ? "grabbing" : "grab") : "default" }}
       onPointerDown={(e) => {
+        if (e.button !== 0 && e.pointerType === "mouse") return;
         e.currentTarget.setPointerCapture(e.pointerId);
         lastType.current = e.pointerType;
         pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
         moved.current = false;
+
         if (pointers.current.size === 2) {
+          if (gesture.current.axis) onDragCancel();
+          gesture.current.active = false;
+          gesture.current.axis = null;
           const [a, b] = Array.from(pointers.current.values());
           pinchDist.current = Math.hypot(a.x - b.x, a.y - b.y);
+        } else if (pointers.current.size === 1) {
+          gesture.current = {
+            active: tf.current.scale <= 1.01,
+            axis: null,
+            startX: e.clientX,
+            startY: e.clientY,
+            startTime: performance.now(),
+            startedOnMedia: e.target === imgRef.current,
+            dx: 0,
+            dy: 0,
+          };
         }
         setGrabbing(true);
       }}
@@ -804,36 +995,60 @@ const ZoomableImage = ({ src, onLoad, onError }: { src: string; onLoad: () => vo
         if (!p) return;
         const dx = e.clientX - p.x;
         const dy = e.clientY - p.y;
-        if (Math.abs(dx) + Math.abs(dy) > 3) moved.current = true;
         p.x = e.clientX;
         p.y = e.clientY;
+
         if (pointers.current.size === 2) {
+          moved.current = true;
           const [a, b] = Array.from(pointers.current.values());
           const dist = Math.hypot(a.x - b.x, a.y - b.y);
           if (pinchDist.current > 0) {
             zoomAt((a.x + b.x) / 2, (a.y + b.y) / 2, tf.current.scale * (dist / pinchDist.current));
           }
           pinchDist.current = dist;
-        } else if (tf.current.scale > 1) {
+          return;
+        }
+
+        if (tf.current.scale > 1.01) {
+          if (Math.abs(dx) + Math.abs(dy) > 3) moved.current = true;
           tf.current.x += dx;
           tf.current.y += dy;
           paint();
+          return;
+        }
+
+        const g = gesture.current;
+        if (!g.active) return;
+        g.dx = e.clientX - g.startX;
+        g.dy = e.clientY - g.startY;
+        const dist = Math.hypot(g.dx, g.dy);
+        if (dist > 6) moved.current = true;
+
+        if (!g.axis && dist > 9) {
+          g.axis = canSwipeX && Math.abs(g.dx) > Math.abs(g.dy) * 1.15 ? "x" : "y";
+        }
+        if (g.axis === "x") {
+          onDragX(g.dx);
+        } else if (g.axis === "y") {
+          onDragY(g.dx * 0.25, g.dy);
         }
       }}
       onPointerUp={endPointer}
       onPointerCancel={endPointer}
       onDoubleClick={(e) => {
-        if (lastType.current === "touch") return; // đã xử lý bằng double-tap
+        if (lastType.current === "touch" || e.target !== imgRef.current) return;
         toggleZoom(e.clientX, e.clientY);
       }}
     >
       <div ref={innerRef} className="flex h-full w-full items-center justify-center will-change-transform">
         <img
+          ref={imgRef}
           src={src}
           alt="Bằng chứng"
           draggable={false}
           onLoad={onLoad}
           onError={onError}
+          style={{ cursor: zoomed ? "inherit" : "zoom-in" }}
           className="max-h-full max-w-full object-contain"
         />
       </div>
@@ -842,37 +1057,235 @@ const ZoomableImage = ({ src, onLoad, onError }: { src: string; onLoad: () => vo
 };
 
 const MediaViewer = ({ state, onClose }: { state: ViewerState; onClose: () => void }) => {
+  useLockBodyScroll();
   const [index, setIndex] = useState(state.index);
+  const [slideDir, setSlideDir] = useState<-1 | 0 | 1>(0);
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
-  const [closing, setClosing] = useState(false);
+  const [hudVisible, setHudVisible] = useState(true);
+  const [zoomScale, setZoomScale] = useState(1);
+  const [zoomResetTick, setZoomResetTick] = useState(0);
+
+  const backdropRef = useRef<HTMLDivElement>(null);
+  const topBarRef = useRef<HTMLDivElement>(null);
+  const bottomBarRef = useRef<HTMLDivElement>(null);
+  const mediaMotionRef = useRef<HTMLDivElement>(null);
+  const closingRef = useRef(false);
+  const closeTimerRef = useRef<number>(0);
+  const videoGesture = useRef({ active: false, axis: null as "x" | "y" | null, startX: 0, startY: 0, startTime: 0, dx: 0, dy: 0 });
+
   const total = state.items.length;
   const item = state.items[index];
 
-  const close = useCallback(() => {
-    setClosing(true);
-    window.setTimeout(onClose, 160);
-  }, [onClose]);
+  const prefersReduced = () =>
+    typeof window !== "undefined" && Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
+
+  const getOriginTransform = useCallback(() => {
+    const rect = state.originRect;
+    if (!rect || typeof window === "undefined") return null;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const dx = rect.left + rect.width / 2 - vw / 2;
+    const dy = rect.top + rect.height / 2 - vh / 2;
+    const scale = Math.max(0.14, Math.min(0.85, Math.max(rect.width / Math.max(vw * 0.78, 1), rect.height / Math.max(vh * 0.65, 1))));
+    return { dx, dy, scale };
+  }, [state.originRect]);
+
+  const setChromeOpacity = useCallback((backdropOpacity: number, hudOpacity: number, durationMs = 0) => {
+    const tr = durationMs > 0 ? `opacity ${durationMs}ms cubic-bezier(.16,1,.3,1)` : "none";
+    if (backdropRef.current) {
+      backdropRef.current.style.transition = tr;
+      backdropRef.current.style.opacity = String(backdropOpacity);
+    }
+    for (const el of [topBarRef.current, bottomBarRef.current]) {
+      if (!el) continue;
+      el.style.transition = tr;
+      el.style.opacity = String(hudOpacity);
+    }
+  }, []);
+
+  // Morph FLIP open animation on mount
+  useLayoutEffect(() => {
+    const panel = mediaMotionRef.current;
+    if (!panel) return;
+    if (prefersReduced()) {
+      setChromeOpacity(1, 1, 0);
+      panel.style.transform = "translate3d(0,0,0) scale(1)";
+      panel.style.opacity = "1";
+      return;
+    }
+
+    const origin = getOriginTransform();
+    setChromeOpacity(0, 0, 0);
+    panel.style.transition = "none";
+    if (origin) {
+      panel.style.transform = `translate3d(${origin.dx}px,${origin.dy}px,0) scale(${origin.scale})`;
+      panel.style.opacity = "0.65";
+      panel.style.borderRadius = "14px";
+    } else {
+      panel.style.transform = "translate3d(0,16px,0) scale(.92)";
+      panel.style.opacity = "0";
+    }
+
+    let raf2 = 0;
+    const raf1 = requestAnimationFrame(() => {
+      raf2 = requestAnimationFrame(() => {
+        setChromeOpacity(1, 1, 260);
+        panel.style.transition = "transform 320ms cubic-bezier(.16,1,.3,1), opacity 220ms ease-out, border-radius 320ms cubic-bezier(.16,1,.3,1)";
+        panel.style.transform = "translate3d(0,0,0) scale(1)";
+        panel.style.opacity = "1";
+        panel.style.borderRadius = "0px";
+      });
+    });
+
+    return () => {
+      cancelAnimationFrame(raf1);
+      cancelAnimationFrame(raf2);
+    };
+  }, [getOriginTransform, setChromeOpacity]);
+
+  useEffect(() => () => window.clearTimeout(closeTimerRef.current), []);
+
+  // Preload adjacent images so swiping between attachments feels instantaneous
+  useEffect(() => {
+    if (total < 2) return;
+    for (const offset of [-1, 1]) {
+      const adj = state.items[(index + offset + total) % total];
+      if (adj?.type === "image") {
+        const pre = new Image();
+        pre.src = adj.url;
+      }
+    }
+  }, [index, total, state.items]);
+
+  const close = useCallback(
+    (mode: "morph" | "swipe" = "morph", dirY = 1) => {
+      if (closingRef.current) return;
+      closingRef.current = true;
+      const panel = mediaMotionRef.current;
+      if (!panel || prefersReduced()) {
+        onClose();
+        return;
+      }
+
+      const duration = mode === "swipe" ? 210 : 230;
+      setChromeOpacity(0, 0, duration);
+      panel.style.pointerEvents = "none";
+
+      if (mode === "swipe") {
+        panel.style.transition = `transform ${duration}ms cubic-bezier(.22,1,.36,1), opacity ${duration}ms ease-out`;
+        panel.style.transform = `translate3d(0,${dirY * 260}px,0) scale(.78)`;
+        panel.style.opacity = "0";
+      } else {
+        const origin = index === state.index ? getOriginTransform() : null;
+        panel.style.transition = `transform ${duration}ms cubic-bezier(.32,.72,0,1), opacity ${duration}ms ease-in, border-radius ${duration}ms ease-out`;
+        if (origin) {
+          panel.style.transform = `translate3d(${origin.dx}px,${origin.dy}px,0) scale(${origin.scale})`;
+          panel.style.borderRadius = "14px";
+          panel.style.opacity = "0";
+        } else {
+          panel.style.transform = "translate3d(0,16px,0) scale(.9)";
+          panel.style.opacity = "0";
+        }
+      }
+
+      closeTimerRef.current = window.setTimeout(onClose, duration);
+    },
+    [getOriginTransform, index, onClose, setChromeOpacity, state.index]
+  );
+
+  const springBack = useCallback(() => {
+    const panel = mediaMotionRef.current;
+    if (panel) {
+      panel.style.transition = "transform 280ms cubic-bezier(.16,1,.3,1), opacity 220ms ease-out";
+      panel.style.transform = "translate3d(0,0,0) scale(1)";
+      panel.style.opacity = "1";
+    }
+    setChromeOpacity(1, hudVisible ? 1 : 0, 240);
+  }, [hudVisible, setChromeOpacity]);
+
+  const goTo = useCallback(
+    (nextIndex: number, dir: -1 | 0 | 1) => {
+      if (total < 2 || nextIndex === index) return;
+      setSlideDir(dir);
+      setLoading(true);
+      setFailed(false);
+      setZoomScale(1);
+      setIndex(nextIndex);
+    },
+    [index, total]
+  );
 
   const go = useCallback(
     (d: number) => {
       if (total < 2) return;
-      setLoading(true);
-      setFailed(false);
-      setIndex((i) => (i + d + total) % total);
+      const next = (index + d + total) % total;
+      goTo(next, d >= 0 ? 1 : -1);
     },
-    [total]
+    [goTo, index, total]
   );
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") close();
+      if (e.key === "Escape") close("morph");
       else if (e.key === "ArrowLeft") go(-1);
       else if (e.key === "ArrowRight") go(1);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [close, go]);
+
+  const handleDragY = useCallback(
+    (dx: number, dy: number) => {
+      const panel = mediaMotionRef.current;
+      const absDy = Math.abs(dy);
+      const scale = Math.max(0.78, 1 - absDy / 950);
+      if (panel) {
+        panel.style.transition = "none";
+        panel.style.transform = `translate3d(${dx}px,${dy}px,0) scale(${scale})`;
+      }
+      const bgOp = Math.max(0.18, 1 - absDy / 340);
+      const hudOp = hudVisible ? Math.max(0, 1 - absDy / 140) : 0;
+      setChromeOpacity(bgOp, hudOp, 0);
+    },
+    [hudVisible, setChromeOpacity]
+  );
+
+  const handleDragYEnd = useCallback(
+    (dy: number, vy: number) => {
+      if (Math.abs(dy) > 95 || Math.abs(vy) > 0.55) {
+        close("swipe", dy >= 0 ? 1 : -1);
+      } else {
+        springBack();
+      }
+    },
+    [close, springBack]
+  );
+
+  const handleDragX = useCallback((dx: number) => {
+    const panel = mediaMotionRef.current;
+    if (!panel) return;
+    panel.style.transition = "none";
+    panel.style.transform = `translate3d(${dx}px,0,0) scale(1)`;
+    panel.style.opacity = String(Math.max(0.55, 1 - Math.abs(dx) / 550));
+  }, []);
+
+  const handleDragXEnd = useCallback(
+    (dx: number, vx: number) => {
+      const panel = mediaMotionRef.current;
+      if (total > 1 && (Math.abs(dx) > 65 || Math.abs(vx) > 0.45)) {
+        if (panel) {
+          panel.style.transition = "none";
+          panel.style.transform = "translate3d(0,0,0) scale(1)";
+          panel.style.opacity = "1";
+        }
+        go(dx < 0 ? 1 : -1);
+      } else {
+        springBack();
+      }
+    },
+    [go, springBack, total]
+  );
 
   if (!item) return null;
 
@@ -881,115 +1294,248 @@ const MediaViewer = ({ state, onClose }: { state: ViewerState; onClose: () => vo
     setLoading(false);
     setFailed(true);
   };
+  const slideAnimClass = slideDir === 1 ? "anim-img-right" : slideDir === -1 ? "anim-img-left" : "";
 
   return (
-    <Overlay onBackdrop={close} closing={closing}>
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Xem bằng chứng"
+      className="fixed inset-0 z-50 flex h-[100dvh] flex-col text-white select-none"
+    >
+      {/* Dynamic black backdrop */}
       <div
-        role="dialog"
-        aria-modal="true"
-        aria-label="Xem bằng chứng"
-        className="fixed inset-0 z-50 flex h-[100dvh] flex-col bg-black/90 text-white"
+        ref={backdropRef}
+        className="fixed inset-0 bg-black/92 backdrop-blur-sm"
+        onClick={() => close("morph")}
+      />
+
+      {/* Top HUD */}
+      <div
+        ref={topBarRef}
+        className={`relative z-20 flex h-14 flex-shrink-0 items-center justify-between px-3 transition-opacity duration-200 ${hudVisible ? "" : "pointer-events-none !opacity-0"}`}
+        style={{ paddingTop: "env(safe-area-inset-top)" }}
+        onPointerDown={(e) => e.stopPropagation()}
+        onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex h-14 flex-shrink-0 items-center justify-between px-3" style={{ paddingTop: "env(safe-area-inset-top)" }}>
-          <span className="rounded-full bg-white/10 px-3 py-1 text-xs font-medium tabular-nums">
+        <div className="flex items-center gap-2">
+          <span className="rounded-full bg-white/12 px-3 py-1 text-xs font-medium tabular-nums backdrop-blur">
             {total > 1 ? `${index + 1} / ${total}` : item.type === "video" ? "Video" : "Hình ảnh"}
           </span>
-          <div className="flex items-center gap-2">
-            <a
-              href={item.url}
-              download
-              target="_blank"
-              rel="noopener noreferrer"
-              className="flex h-10 items-center gap-1.5 rounded-full bg-white/10 px-3.5 text-xs font-semibold transition-colors hover:bg-white/20"
-            >
-              <Download className="h-4 w-4" />
-              <span className="hidden sm:inline">Tải xuống</span>
-            </a>
+          {zoomScale > 1.03 && (
             <button
               type="button"
-              onClick={close}
-              aria-label="Đóng"
-              className="flex h-10 w-10 items-center justify-center rounded-full bg-white/10 transition-colors hover:bg-white/20"
+              onClick={() => setZoomResetTick((t) => t + 1)}
+              className="flex h-8 items-center gap-1 rounded-full bg-white/15 px-2.5 text-xs font-semibold tabular-nums backdrop-blur transition-colors hover:bg-white/25 active:scale-95"
+              title="Đặt lại thu phóng"
             >
-              <X className="h-5 w-5" />
+              <RotateCcw className="h-3.5 w-3.5" />
+              {Math.round(zoomScale * 100)}%
             </button>
-          </div>
-        </div>
-
-        <div className="relative min-h-0 flex-1">
-          {loading && (
-            <div className="absolute inset-0 z-10 flex items-center justify-center">
-              <Loader2 className="h-10 w-10 animate-spin text-white/70" />
-            </div>
-          )}
-          {failed ? (
-            <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
-              <AlertCircle className="h-10 w-10 text-white/60" />
-              <p className="text-sm text-white/80">Không tải được tệp này.</p>
-              <a href={item.url} target="_blank" rel="noopener noreferrer" className="rounded-full bg-white/10 px-4 py-2 text-xs font-semibold hover:bg-white/20">
-                Mở trong tab mới
-              </a>
-            </div>
-          ) : (
-            <div key={item.url} className={`h-full w-full transition-opacity duration-300 ${loading ? "opacity-0" : "opacity-100"}`}>
-              {item.type === "image" ? (
-                <ZoomableImage src={item.url} onLoad={done} onError={fail} />
-              ) : (
-                <div className="flex h-full w-full items-center justify-center p-2">
-                  <video
-                    src={item.url}
-                    controls
-                    autoPlay
-                    playsInline
-                    className="max-h-full max-w-full rounded-lg object-contain"
-                    onLoadedData={done}
-                    onError={fail}
-                  >
-                    Trình duyệt của bạn không hỗ trợ video.
-                  </video>
-                </div>
-              )}
-            </div>
-          )}
-
-          {total > 1 && (
-            <>
-              <button
-                type="button"
-                onClick={() => go(-1)}
-                aria-label="Bằng chứng trước"
-                className="absolute left-2 top-1/2 z-20 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full bg-black/50 transition-colors hover:bg-white/20"
-              >
-                <ChevronLeft className="h-6 w-6" />
-              </button>
-              <button
-                type="button"
-                onClick={() => go(1)}
-                aria-label="Bằng chứng sau"
-                className="absolute right-2 top-1/2 z-20 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full bg-black/50 transition-colors hover:bg-white/20"
-              >
-                <ChevronRight className="h-6 w-6" />
-              </button>
-            </>
           )}
         </div>
-
-        <div className="flex-shrink-0 px-4 pb-4 pt-2" style={{ paddingBottom: "max(1rem, env(safe-area-inset-bottom))" }}>
-          <div className="mx-auto max-w-xl rounded-xl bg-white/10 px-4 py-3 text-sm backdrop-blur">
-            <div className="flex flex-wrap items-center justify-center gap-x-5 gap-y-1">
-              <span className="flex items-center gap-1.5"><User className="h-4 w-4 text-slate-300" />{state.info.student}</span>
-              <span className="flex items-center gap-1.5"><Users className="h-4 w-4 text-slate-300" />{state.info.className}</span>
-            </div>
-            {state.info.details && (
-              <p className="mt-2 flex items-start justify-center gap-2 border-t border-white/15 pt-2 text-xs text-slate-200">
-                <FileWarning className="mt-0.5 h-4 w-4 flex-shrink-0 text-slate-300" />
-                <span>{state.info.details}</span>
-              </p>
-            )}
-          </div>
+        <div className="flex items-center gap-2">
+          <a
+            href={item.url}
+            download
+            target="_blank"
+            rel="noopener noreferrer"
+            className="flex h-10 items-center gap-1.5 rounded-full bg-white/12 px-3.5 text-xs font-semibold backdrop-blur transition-colors hover:bg-white/22"
+          >
+            <Download className="h-4 w-4" />
+            <span className="hidden sm:inline">Tải xuống</span>
+          </a>
+          <button
+            type="button"
+            onClick={() => close("morph")}
+            aria-label="Đóng"
+            className="flex h-10 w-10 items-center justify-center rounded-full bg-white/12 backdrop-blur transition-colors hover:bg-white/22 active:scale-95"
+          >
+            <X className="h-5 w-5" />
+          </button>
         </div>
       </div>
-    </Overlay>
+
+      {/* Interactive Media Stage */}
+      <div ref={mediaMotionRef} className="relative z-10 min-h-0 flex-1 overflow-hidden will-change-transform">
+        {loading && (
+          <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center">
+            <Loader2 className="h-10 w-10 animate-spin text-white/70" />
+          </div>
+        )}
+        {failed ? (
+          <div
+            className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) close("morph");
+            }}
+          >
+            <AlertCircle className="h-10 w-10 text-white/60" />
+            <p className="text-sm text-white/80">Không tải được tệp này.</p>
+            <a href={item.url} target="_blank" rel="noopener noreferrer" className="rounded-full bg-white/15 px-4 py-2 text-xs font-semibold hover:bg-white/25">
+              Mở trong tab mới
+            </a>
+          </div>
+        ) : (
+          <div
+            key={`${item.url}-${index}`}
+            className={`h-full w-full transition-opacity duration-200 ${loading ? "opacity-0" : `opacity-100 ${slideAnimClass}`}`}
+          >
+            {item.type === "image" ? (
+              <ZoomableImage
+                src={item.url}
+                onLoad={done}
+                onError={fail}
+                onZoomChange={setZoomScale}
+                onBackdropTap={() => close("morph")}
+                onMediaSingleTap={() => setHudVisible((v) => !v)}
+                onDragX={handleDragX}
+                onDragXEnd={handleDragXEnd}
+                onDragY={handleDragY}
+                onDragYEnd={handleDragYEnd}
+                onDragCancel={springBack}
+                canSwipeX={total > 1}
+                resetSignal={zoomResetTick}
+              />
+            ) : (
+              <div
+                className="flex h-full w-full items-center justify-center p-2"
+                style={{ touchAction: "none" }}
+                onPointerDown={(e) => {
+                  if (e.target !== e.currentTarget) return;
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                  videoGesture.current = {
+                    active: true,
+                    axis: null,
+                    startX: e.clientX,
+                    startY: e.clientY,
+                    startTime: performance.now(),
+                    dx: 0,
+                    dy: 0,
+                  };
+                }}
+                onPointerMove={(e) => {
+                  const g = videoGesture.current;
+                  if (!g.active) return;
+                  g.dx = e.clientX - g.startX;
+                  g.dy = e.clientY - g.startY;
+                  const dist = Math.hypot(g.dx, g.dy);
+                  if (!g.axis && dist > 9) {
+                    g.axis = total > 1 && Math.abs(g.dx) > Math.abs(g.dy) * 1.15 ? "x" : "y";
+                  }
+                  if (g.axis === "x") handleDragX(g.dx);
+                  else if (g.axis === "y") handleDragY(g.dx * 0.25, g.dy);
+                }}
+                onPointerUp={() => {
+                  const g = videoGesture.current;
+                  if (!g.active) return;
+                  g.active = false;
+                  const elapsed = Math.max(16, performance.now() - g.startTime);
+                  if (g.axis === "y") handleDragYEnd(g.dy, g.dy / elapsed);
+                  else if (g.axis === "x") handleDragXEnd(g.dx, g.dx / elapsed);
+                  else close("morph");
+                  g.axis = null;
+                }}
+                onPointerCancel={() => {
+                  if (videoGesture.current.axis) springBack();
+                  videoGesture.current.active = false;
+                  videoGesture.current.axis = null;
+                }}
+              >
+                <video
+                  src={item.url}
+                  controls
+                  autoPlay
+                  playsInline
+                  className="max-h-full max-w-full rounded-lg object-contain"
+                  onLoadedData={done}
+                  onError={fail}
+                >
+                  Trình duyệt của bạn không hỗ trợ video.
+                </video>
+              </div>
+            )}
+          </div>
+        )}
+
+        {total > 1 && (
+          <>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                go(-1);
+              }}
+              aria-label="Bằng chứng trước"
+              className={`absolute left-2 top-1/2 z-20 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full bg-black/50 backdrop-blur transition-all hover:bg-white/20 active:scale-95 ${hudVisible ? "opacity-100" : "pointer-events-none opacity-0"}`}
+            >
+              <ChevronLeft className="h-6 w-6" />
+            </button>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                go(1);
+              }}
+              aria-label="Bằng chứng sau"
+              className={`absolute right-2 top-1/2 z-20 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full bg-black/50 backdrop-blur transition-all hover:bg-white/20 active:scale-95 ${hudVisible ? "opacity-100" : "pointer-events-none opacity-0"}`}
+            >
+              <ChevronRight className="h-6 w-6" />
+            </button>
+          </>
+        )}
+      </div>
+
+      {/* Bottom HUD: thumbnail filmstrip + violation metadata */}
+      <div
+        ref={bottomBarRef}
+        className={`relative z-20 flex-shrink-0 px-4 pb-4 pt-2 transition-opacity duration-200 ${hudVisible ? "" : "pointer-events-none !opacity-0"}`}
+        style={{ paddingBottom: "max(1rem, env(safe-area-inset-bottom))" }}
+        onPointerDown={(e) => e.stopPropagation()}
+        onClick={(e) => e.stopPropagation()}
+      >
+        {total > 1 && (
+          <div className="no-scrollbar mx-auto mb-2.5 flex max-w-xl items-center justify-center gap-1.5 overflow-x-auto py-1">
+            {state.items.map((it, idx) => {
+              const active = idx === index;
+              return (
+                <button
+                  key={`${it.url}-${idx}`}
+                  type="button"
+                  onClick={() => goTo(idx, idx > index ? 1 : -1)}
+                  aria-label={`Chọn bằng chứng ${idx + 1}`}
+                  className={`relative h-10 w-10 flex-shrink-0 overflow-hidden rounded-lg border transition-all ${
+                    active
+                      ? "scale-110 border-white ring-2 ring-white/50 opacity-100"
+                      : "border-white/25 opacity-55 hover:opacity-90"
+                  }`}
+                >
+                  {it.type === "image" ? (
+                    <img src={it.url} alt="" className="h-full w-full object-cover" />
+                  ) : (
+                    <span className="flex h-full w-full items-center justify-center bg-slate-800">
+                      <Play className="h-4 w-4 fill-white text-white" />
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        )}
+        <div className="mx-auto max-w-xl rounded-xl bg-white/10 px-4 py-3 text-sm backdrop-blur">
+          <div className="flex flex-wrap items-center justify-center gap-x-5 gap-y-1">
+            <span className="flex items-center gap-1.5"><User className="h-4 w-4 text-slate-300" />{state.info.student}</span>
+            <span className="flex items-center gap-1.5"><Users className="h-4 w-4 text-slate-300" />{state.info.className}</span>
+          </div>
+          {state.info.details && (
+            <p className="mt-2 flex items-start justify-center gap-2 border-t border-white/15 pt-2 text-xs text-slate-200">
+              <FileWarning className="mt-0.5 h-4 w-4 flex-shrink-0 text-slate-300" />
+              <span>{state.info.details}</span>
+            </p>
+          )}
+        </div>
+      </div>
+    </div>
   );
 };
 
@@ -1299,14 +1845,30 @@ const ViolationsTab = ({
   violations: any[] | undefined;
   refreshing: boolean;
   hideExcused: boolean;
-  onOpenEvidence: (v: any, url: string) => void;
+  onOpenEvidence: (v: any, url: string, originEl?: HTMLElement | null) => void;
 }) => {
   const [collapsed, setCollapsed] = useState<Record<number, boolean>>({});
+  const [searchQuery, setSearchQuery] = useState("");
+  const [gradeFilter, setGradeFilter] = useState<GradeFilter>("all");
+
+  const filteredViolations = useMemo(() => {
+    if (!violations) return undefined;
+    const q = foldVi(searchQuery.trim());
+    if (gradeFilter === "all" && !q) return violations;
+    return violations.filter((v) => {
+      if (gradeFilter !== "all" && getClassGrade(v.violatingClass) !== gradeFilter) return false;
+      if (!q) return true;
+      const hay = foldVi(
+        `${v.violatingClass || ""} ${v.studentName || ""} ${v.violationType || ""} ${v.details || ""} ${v.requesterName || v.reporterName || ""}`
+      );
+      return hay.includes(q);
+    });
+  }, [violations, gradeFilter, searchQuery]);
 
   const groups = useMemo<DayGroup[]>(() => {
-    if (!violations) return [];
+    if (!filteredViolations) return [];
     const map = new Map<number, any[]>();
-    for (const v of violations) {
+    for (const v of filteredViolations) {
       const day = startOfDay(new Date(v.violationDate)).getTime();
       const list = map.get(day);
       if (list) list.push(v);
@@ -1318,11 +1880,12 @@ const ViolationsTab = ({
         const shown = hideExcused ? all.filter((v) => v.violationType !== "Nghỉ học có phép") : all;
         return { day, all, shown, excused: all.length - shown.length };
       });
-  }, [violations, hideExcused]);
+  }, [filteredViolations, hideExcused]);
 
   const visibleGroups = groups.filter((g) => g.shown.length > 0);
   const totalShown = visibleGroups.reduce((s, g) => s + g.shown.length, 0);
   const allCollapsed = visibleGroups.length > 0 && visibleGroups.every((g) => collapsed[g.day]);
+  const hasFilter = gradeFilter !== "all" || searchQuery.trim() !== "";
 
   const toggleAll = () => {
     if (allCollapsed) setCollapsed({});
@@ -1336,17 +1899,67 @@ const ViolationsTab = ({
       <EmptyState
         icon={<FileText className="h-7 w-7" />}
         title="Không ghi nhận vi phạm"
-        hint={`Không có vi phạm nào trong tuần này (bảo toàn ${BASE_SCORE} điểm chuẩn).`}
+        hint={`Không có vi phạm nào trong tuần này.`}
       />
     );
   }
 
+  const GRADES: Array<[GradeFilter, string]> = [
+    ["all", "Tất cả"],
+    [10, "K10"],
+    [11, "K11"],
+    [12, "K12"],
+  ];
+
   return (
     <div className={`space-y-3 ${refreshing ? "stale" : "fresh"}`}>
+      {/* Quick client-side search & grade filter */}
+      <div className="no-print flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+        <div className="s1 bd relative flex-1 sm:max-w-xs">
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 tf" />
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Tìm lớp, học sinh, loại lỗi..."
+            aria-label="Tìm kiếm vi phạm"
+            className="s1 bd t1 h-9 w-full rounded-xl border pl-9 pr-8 text-xs outline-none transition focus:border-indigo-500 sm:text-sm"
+          />
+          {searchQuery && (
+            <button
+              type="button"
+              onClick={() => setSearchQuery("")}
+              aria-label="Xóa tìm kiếm"
+              className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 tf hover:text-[color:var(--text)]"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </div>
+
+        <div className="no-scrollbar s1 bd flex max-w-full overflow-x-auto rounded-xl border p-1 self-start sm:self-auto" role="tablist" aria-label="Lọc theo khối">
+          {GRADES.map(([value, label]) => {
+            const active = gradeFilter === value;
+            return (
+              <button
+                key={String(value)}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => setGradeFilter(value)}
+                className={`h-7 whitespace-nowrap rounded-lg px-2.5 text-xs font-semibold transition-colors ${active ? "chip tone-indigo" : "tm hover:bg-[var(--hover)]"}`}
+              >
+                {label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
       {visibleGroups.length > 0 && (
         <div className="flex items-center justify-between px-1">
           <p className="text-xs tm tabular-nums">
-            {totalShown} vi phạm trong {visibleGroups.length} ngày
+            {totalShown} vi phạm trong {visibleGroups.length} ngày{hasFilter ? " (đã lọc)" : ""}
           </p>
           <button type="button" onClick={toggleAll} className="rounded-md px-2 py-1 text-xs font-semibold transition-colors hover:bg-[var(--hover)]" style={{ color: "var(--tab)" }}>
             {allCollapsed ? "Mở tất cả" : "Thu gọn tất cả"}
@@ -1354,45 +1967,62 @@ const ViolationsTab = ({
         </div>
       )}
 
-      {groups.map(({ day, shown, excused }) => {
-        if (shown.length === 0) {
-          if (!hideExcused || excused === 0) return null;
+      {groups.length === 0 && hasFilter ? (
+        <div className="card px-6 py-10 text-center">
+          <p className="text-sm font-semibold t1">Không tìm thấy vi phạm phù hợp</p>
+          <p className="mt-1 text-xs tm">Thử từ khóa khác hoặc đặt lại bộ lọc khối.</p>
+          <button
+            type="button"
+            onClick={() => {
+              setSearchQuery("");
+              setGradeFilter("all");
+            }}
+            className="chip tone-indigo mt-3 inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-semibold transition active:scale-95"
+          >
+            Xóa bộ lọc
+          </button>
+        </div>
+      ) : (
+        groups.map(({ day, shown, excused }) => {
+          if (shown.length === 0) {
+            if (!hideExcused || excused === 0) return null;
+            return (
+              <div key={day} className="card flex items-center justify-between px-4 py-3 tm">
+                <span className="text-sm font-semibold">{capitalize(format(new Date(day), "iiii, dd/MM", { locale: vi }))}</span>
+                <span className="chip tone-slate rounded-md px-2 py-1 text-xs">Chỉ có {excused} nghỉ CP</span>
+              </div>
+            );
+          }
+          const open = !collapsed[day];
           return (
-            <div key={day} className="card flex items-center justify-between px-4 py-3 tm">
-              <span className="text-sm font-semibold">{capitalize(format(new Date(day), "iiii, dd/MM", { locale: vi }))}</span>
-              <span className="chip tone-slate rounded-md px-2 py-1 text-xs">Chỉ có {excused} nghỉ CP</span>
-            </div>
+            <section key={day} className="card cv-auto overflow-hidden">
+              <button
+                type="button"
+                onClick={() => setCollapsed((p) => ({ ...p, [day]: open }))}
+                aria-expanded={open}
+                className={`row-hover flex w-full items-center justify-between gap-3 px-4 py-3.5 text-left ${open ? "s3" : ""}`}
+                style={open ? { background: "var(--surface-3)" } : undefined}
+              >
+                <div className="flex min-w-0 items-center gap-3">
+                  <span className="text-sm font-bold t1 sm:text-base">{capitalize(format(new Date(day), "iiii", { locale: vi }))}</span>
+                  <span className="chip tone-slate rounded-full px-2 py-0.5 text-xs font-medium tabular-nums">{format(new Date(day), "dd/MM")}</span>
+                </div>
+                <div className="flex flex-shrink-0 items-center gap-2">
+                  <span className="chip tone-indigo rounded-md px-2 py-1 text-xs font-medium tabular-nums">{shown.length} vi phạm</span>
+                  <ChevronDown className={`h-4 w-4 tm transition-transform duration-300 ${open ? "rotate-180" : ""}`} />
+                </div>
+              </button>
+              <Collapse open={open}>
+                <div className="divide-soft border-t bd-soft">
+                  {shown.map((v: any) => (
+                    <ViolationRow key={v._id} violation={v} onOpenEvidence={onOpenEvidence} />
+                  ))}
+                </div>
+              </Collapse>
+            </section>
           );
-        }
-        const open = !collapsed[day];
-        return (
-          <section key={day} className="card cv-auto overflow-hidden">
-            <button
-              type="button"
-              onClick={() => setCollapsed((p) => ({ ...p, [day]: open }))}
-              aria-expanded={open}
-              className={`row-hover flex w-full items-center justify-between gap-3 px-4 py-3.5 text-left ${open ? "s3" : ""}`}
-              style={open ? { background: "var(--surface-3)" } : undefined}
-            >
-              <div className="flex min-w-0 items-center gap-3">
-                <span className="text-sm font-bold t1 sm:text-base">{capitalize(format(new Date(day), "iiii", { locale: vi }))}</span>
-                <span className="chip tone-slate rounded-full px-2 py-0.5 text-xs font-medium tabular-nums">{format(new Date(day), "dd/MM")}</span>
-              </div>
-              <div className="flex flex-shrink-0 items-center gap-2">
-                <span className="chip tone-indigo rounded-md px-2 py-1 text-xs font-medium tabular-nums">{shown.length} vi phạm</span>
-                <ChevronDown className={`h-4 w-4 tm transition-transform duration-300 ${open ? "rotate-180" : ""}`} />
-              </div>
-            </button>
-            <Collapse open={open}>
-              <div className="divide-soft border-t bd-soft">
-                {shown.map((v: any) => (
-                  <ViolationRow key={v._id} violation={v} onOpenEvidence={onOpenEvidence} />
-                ))}
-              </div>
-            </Collapse>
-          </section>
-        );
-      })}
+        })
+      )}
     </div>
   );
 };
@@ -1401,41 +2031,69 @@ const ViolationsTab = ({
  * TAB: SCORES
  * ========================================================================== */
 
-const ScoreDetails = ({ violations }: { violations: any[] }) => {
-  if (violations.length === 0) {
-    return <span className="text-sm italic tf">Lớp không ghi nhận vi phạm trong tuần này (bảo toàn {BASE_SCORE} điểm chuẩn)</span>;
-  }
+const ScoreViolationRow = ({ v }: { v: any }) => {
+  const cat = categorizeViolation(v.violationType, v.details);
+  const severe = isSevereViolation(v);
   return (
-    <ul className="space-y-1.5">
-      {violations.map((v) => {
-        const cat = categorizeViolation(v.violationType, v.details);
-        const severe = isSevereViolation(v);
-        return (
-          <li
-            key={v._id}
-            className={`flex items-start gap-2 rounded-lg px-2 py-1.5 ${severe ? "chip tone-rose" : "s2"}`}
+    <li className={`flex items-start gap-2 rounded-lg px-2 py-1.5 ${severe ? "chip tone-rose" : "s2"}`}>
+      <div className="min-w-0 flex-1 text-sm">
+        <div className="mb-1 flex flex-wrap items-center gap-1.5">
+          <TuBadge category={cat} />
+          {severe && (
+            <span className="chip tone-rose rounded-md px-1.5 py-0.5 text-[10px] font-semibold leading-none">Vi phạm nghiêm trọng</span>
+          )}
+          <span className={`chip tone-${pointsTone(v.points ?? 0)} rounded-md px-1.5 py-0.5 text-[10px] font-bold tabular-nums leading-none`}>
+            {(v.points ?? 0) > 0 ? `-${v.points}` : (v.points ?? 0)}
+          </span>
+          <span className="text-xs tabular-nums tf">{format(new Date(v.violationDate), "dd/MM")}</span>
+        </div>
+        <p className="leading-snug t1">
+          <span className="font-medium">{v.violationType}</span>
+          {v.studentName && <span className="tm"> ({v.studentName})</span>}
+          {v.details && <span className="t2">: {v.details}</span>}
+        </p>
+      </div>
+    </li>
+  );
+};
+
+const ScoreDetails = ({ violations }: { violations: any[] }) => {
+  const [expanded, setExpanded] = useState(false);
+
+  if (violations.length === 0) {
+    return <span className="text-sm italic tf">Lớp không ghi nhận vi phạm trong tuần này.</span>;
+  }
+
+  const head = violations.slice(0, 3);
+  const tail = violations.slice(3);
+
+  return (
+    <div className="space-y-1.5">
+      <ul className="space-y-1.5">
+        {head.map((v) => (
+          <ScoreViolationRow key={v._id} v={v} />
+        ))}
+      </ul>
+      {tail.length > 0 && (
+        <>
+          <Collapse open={expanded}>
+            <ul className="space-y-1.5 pt-1.5">
+              {tail.map((v) => (
+                <ScoreViolationRow key={v._id} v={v} />
+              ))}
+            </ul>
+          </Collapse>
+          <button
+            type="button"
+            onClick={() => setExpanded((e) => !e)}
+            className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-semibold tm transition-colors hover:bg-[var(--hover)] hover:text-[color:var(--text)]"
           >
-            <div className="min-w-0 flex-1 text-sm">
-              <div className="mb-1 flex flex-wrap items-center gap-1.5">
-                <TuBadge category={cat} />
-                {severe && (
-                  <span className="chip tone-rose rounded-md px-1.5 py-0.5 text-[10px] font-semibold leading-none">Vi phạm nghiêm trọng</span>
-                )}
-                <span className={`chip tone-${pointsTone(v.points ?? 0)} rounded-md px-1.5 py-0.5 text-[10px] font-bold tabular-nums leading-none`}>
-                  {(v.points ?? 0) > 0 ? `-${v.points}` : (v.points ?? 0)}
-                </span>
-                <span className="text-xs tabular-nums tf">{format(new Date(v.violationDate), "dd/MM")}</span>
-              </div>
-              <p className="leading-snug t1">
-                <span className="font-medium">{v.violationType}</span>
-                {v.studentName && <span className="tm"> ({v.studentName})</span>}
-                {v.details && <span className="t2">: {v.details}</span>}
-              </p>
-            </div>
-          </li>
-        );
-      })}
-    </ul>
+            <ChevronDown className={`h-3.5 w-3.5 transition-transform duration-200 ${expanded ? "rotate-180" : ""}`} />
+            {expanded ? "Thu gọn" : `Xem thêm +${tail.length} vi phạm`}
+          </button>
+        </>
+      )}
+    </div>
   );
 };
 
@@ -1444,17 +2102,24 @@ const ScoresTab = ({
   refreshing,
   gradeFilter,
   setGradeFilter,
+  onSelectClass,
 }: {
   scores: any[] | undefined;
   refreshing: boolean;
   gradeFilter: GradeFilter;
   setGradeFilter: (g: GradeFilter) => void;
+  onSelectClass: (className: string) => void;
 }) => {
+  const [sortMode, setSortMode] = useState<"class" | "score">("class");
+
   const filtered = useMemo(() => {
     if (!scores) return [];
-    if (gradeFilter === "all") return scores;
-    return scores.filter((s) => getClassGrade(s.className) === gradeFilter);
-  }, [scores, gradeFilter]);
+    const base = gradeFilter === "all" ? [...scores] : scores.filter((s) => getClassGrade(s.className) === gradeFilter);
+    if (sortMode === "score") {
+      base.sort((a, b) => a.totalPoints - b.totalPoints || a.className.localeCompare(b.className, "vi", { numeric: true }));
+    }
+    return base;
+  }, [scores, gradeFilter, sortMode]);
 
   if (scores === undefined) return <SkeletonList rows={3} />;
 
@@ -1491,6 +2156,18 @@ const ScoresTab = ({
             );
           })}
         </div>
+
+        <button
+          type="button"
+          onClick={() => setSortMode((m) => (m === "class" ? "score" : "class"))}
+          className={`s1 bd inline-flex h-10 items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition active:scale-95 ${
+            sortMode === "score" ? "chip tone-amber" : "t2 hover:bg-[var(--hover)]"
+          }`}
+          title="Đổi thứ tự sắp xếp"
+        >
+          <ArrowUpDown className="h-3.5 w-3.5" />
+          <span>{sortMode === "score" ? "Điểm cao → thấp" : "Theo tên lớp"}</span>
+        </button>
       </div>
 
       {filtered.length === 0 ? (
@@ -1498,7 +2175,7 @@ const ScoresTab = ({
       ) : (
         <div className={`card overflow-hidden ${refreshing ? "stale" : "fresh"}`}>
           <div className="px-4 py-2.5 text-xs tm tabular-nums border-b bd-soft s2">
-            {filtered.length} lớp · {clean} lớp bảo toàn {BASE_SCORE} điểm
+            {filtered.length} lớp · {clean} lớp bảo toàn {BASE_SCORE} điểm · Bấm tên lớp để xem chi tiết
           </div>
 
           <div className="s2 bd-soft hidden border-b px-4 py-2.5 text-xs font-semibold tm md:flex md:gap-3">
@@ -1518,7 +2195,15 @@ const ScoresTab = ({
                 <div key={score.className} className="row-hover space-y-3 px-3 py-3.5 md:flex md:items-start md:gap-3 md:space-y-0 md:px-4">
                   <div className="flex flex-wrap items-center gap-2 md:contents">
                     <div className="order-1 md:order-none md:flex md:w-16 md:justify-center">
-                      <span className="text-base font-bold tabular-nums t1">{score.className}</span>
+                      <button
+                        type="button"
+                        onClick={() => onSelectClass(score.className)}
+                        title={`Xem tổng hợp lớp ${score.className}`}
+                        className="group/cls inline-flex items-center gap-0.5 rounded-lg px-1.5 py-0.5 text-base font-bold tabular-nums t1 transition-colors hover:bg-[var(--hover)] hover:text-emerald-600"
+                      >
+                        <span>{score.className}</span>
+                        <ArrowUpRight className="h-3.5 w-3.5 opacity-40 transition-opacity group-hover/cls:opacity-100" />
+                      </button>
                     </div>
                     <div className="order-3 ml-auto md:order-none md:ml-0 md:flex md:w-20 md:justify-center">
                       <span
@@ -1573,8 +2258,14 @@ const ClassSummaryTab = ({
   metrics: { totalLost: number; count: number; mostFrequentLabel: string };
   refreshing: boolean;
   onPickClass: () => void;
-  onOpenEvidence: (v: any, url: string) => void;
+  onOpenEvidence: (v: any, url: string, originEl?: HTMLElement | null) => void;
 }) => {
+  const [expandedMap, setExpandedMap] = useState<Record<number, boolean>>({});
+
+  useEffect(() => {
+    setExpandedMap({});
+  }, [selectedClass]);
+
   if (!selectedClass) {
     return (
       <div className="flex flex-col items-center justify-center space-y-4 py-16 anim-tab">
@@ -1602,6 +2293,18 @@ const ClassSummaryTab = ({
     return <EmptyState icon={<FileText className="h-7 w-7" />} title="Chưa có dữ liệu" hint="Không tìm thấy dữ liệu vi phạm cho lớp này." />;
   }
 
+  const weeksWithViolations = weeks.filter((w) => w.violations.length > 0);
+  const isWeekOpen = (week: number, idx: number, count: number) =>
+    expandedMap[week] ?? (idx < 3 && count > 0);
+  const allOpen =
+    weeksWithViolations.length > 0 &&
+    weeks.every((w, idx) => w.violations.length === 0 || isWeekOpen(w.week, idx, w.violations.length));
+
+  const toggleAllWeeks = () => {
+    const next = !allOpen;
+    setExpandedMap(Object.fromEntries(weeksWithViolations.map((w) => [w.week, next])));
+  };
+
   return (
     <div className={`space-y-3 ${refreshing ? "stale" : "fresh"}`}>
       <div className="grid grid-cols-3 gap-2">
@@ -1619,25 +2322,75 @@ const ClassSummaryTab = ({
         </div>
       </div>
 
-      {weeks.map(({ week, violations }) => (
-        <section key={week} className="card cv-auto overflow-hidden">
-          <div className="flex items-center justify-between border-b bd-soft px-4 py-3">
-            <h3 className="text-sm font-bold t1 sm:text-base">Tuần {week}</h3>
-            <span className={`chip tone-${violations.length > 0 ? "rose" : "emerald"} rounded-md px-2 py-1 text-xs font-medium tabular-nums`}>
-              {violations.length > 0 ? `${violations.length} vi phạm` : "Không có vi phạm"}
-            </span>
-          </div>
-          {violations.length > 0 ? (
-            <div className="divide-soft">
-              {violations.map((v: any) => (
-                <ViolationRow key={v._id} violation={v} onOpenEvidence={onOpenEvidence} />
-              ))}
+      <div className="flex items-center justify-between px-1">
+        <p className="text-xs tm tabular-nums">
+          {weeks.length} tuần học · {weeksWithViolations.length} tuần có vi phạm
+        </p>
+        {weeksWithViolations.length > 0 && (
+          <button
+            type="button"
+            onClick={toggleAllWeeks}
+            className="rounded-md px-2 py-1 text-xs font-semibold transition-colors hover:bg-[var(--hover)]"
+            style={{ color: "var(--tab)" }}
+          >
+            {allOpen ? "Thu gọn tất cả" : "Mở tất cả"}
+          </button>
+        )}
+      </div>
+
+      {weeks.map(({ week, violations }, idx) => {
+        if (violations.length === 0) {
+          return (
+            <div key={week} className="card flex items-center justify-between px-4 py-3">
+              <span className="text-sm font-bold t1">Tuần {week}</span>
+              <span className="chip tone-emerald rounded-md px-2 py-1 text-xs font-semibold tabular-nums">
+                {BASE_SCORE}/{BASE_SCORE}đ · Không vi phạm
+              </span>
             </div>
-          ) : (
-            <p className="px-4 py-4 text-center text-sm tm">Lớp không ghi nhận vi phạm trong tuần này (bảo toàn {BASE_SCORE} điểm chuẩn)</p>
-          )}
-        </section>
-      ))}
+          );
+        }
+
+        const weekLost = violations.reduce((s, v) => s + (Number(v.points) || 0), 0);
+        const weekScore = BASE_SCORE - weekLost;
+        const rank = getWeeklyRank(weekScore);
+        const tone = RANK_TONE[rank.tone];
+        const open = isWeekOpen(week, idx, violations.length);
+
+        return (
+          <section key={week} className="card cv-auto overflow-hidden">
+            <button
+              type="button"
+              onClick={() => setExpandedMap((p) => ({ ...p, [week]: !open }))}
+              aria-expanded={open}
+              className={`row-hover flex w-full items-center justify-between gap-2 px-4 py-3 text-left ${open ? "s3" : ""}`}
+              style={open ? { background: "var(--surface-3)" } : undefined}
+            >
+              <h3 className="text-sm font-bold t1 sm:text-base">Tuần {week}</h3>
+              <div className="flex flex-shrink-0 items-center gap-1.5">
+                <span className={`chip tone-${tone} rounded-md px-2 py-0.5 text-xs font-bold tabular-nums`}>
+                  {weekScore}/{BASE_SCORE}đ
+                </span>
+                {weekLost > 0 && (
+                  <span className="chip tone-rose hidden rounded-md px-2 py-0.5 text-xs font-semibold tabular-nums sm:inline-flex">
+                    -{weekLost}đ
+                  </span>
+                )}
+                <span className="chip tone-slate rounded-md px-2 py-0.5 text-xs font-medium tabular-nums">
+                  {violations.length} lỗi
+                </span>
+                <ChevronDown className={`h-4 w-4 tm transition-transform duration-300 ${open ? "rotate-180" : ""}`} />
+              </div>
+            </button>
+            <Collapse open={open}>
+              <div className="divide-soft border-t bd-soft">
+                {violations.map((v: any) => (
+                  <ViolationRow key={v._id} violation={v} onOpenEvidence={onOpenEvidence} compactDateColumn />
+                ))}
+              </div>
+            </Collapse>
+          </section>
+        );
+      })}
     </div>
   );
 };
@@ -1690,6 +2443,7 @@ const PublicViolationReport = () => {
   const [activeTab, setActiveTab] = useState<TabId>(() =>
     location.pathname === SCORES_PATH ? "scores" : "violations"
   );
+  const [tabDir, setTabDir] = useState<"left" | "right" | "none">("none");
   const [hasAcknowledged, setHasAcknowledged] = useState(() => readStored(ACK_KEY) === "true");
   const [selectedClass, setSelectedClass] = useState<string | null>(() => readStored(CLASS_KEY));
   const [isClassSelectorOpen, setIsClassSelectorOpen] = useState(false);
@@ -1852,10 +2606,25 @@ const PublicViolationReport = () => {
   }, [location.pathname]);
 
   const handleTabChange = (tab: TabId) => {
+    const prevIdx = TAB_ORDER.indexOf(activeTab);
+    const nextIdx = TAB_ORDER.indexOf(tab);
+    setTabDir(nextIdx > prevIdx ? "right" : nextIdx < prevIdx ? "left" : "none");
     setActiveTab(tab);
     if (tab === "scores") navigate(SCORES_PATH, { replace: true });
     else if (tab === "violations") navigate(VIOLATIONS_PATH, { replace: true });
   };
+
+  const handleJumpToClass = useCallback(
+    (cls: string) => {
+      const prevIdx = TAB_ORDER.indexOf(activeTab);
+      const nextIdx = TAB_ORDER.indexOf("classSummary");
+      setTabDir(nextIdx > prevIdx ? "right" : nextIdx < prevIdx ? "left" : "none");
+      setSelectedClass(cls);
+      writeStored(CLASS_KEY, cls);
+      setActiveTab("classSummary");
+    },
+    [activeTab]
+  );
 
   const onTabKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
     const i = TAB_ORDER.indexOf(activeTab);
@@ -1878,7 +2647,7 @@ const PublicViolationReport = () => {
   const closeClassSelector = useCallback(() => setIsClassSelectorOpen(false), []);
   const closeViewer = useCallback(() => setViewer(null), []);
 
-  const handleOpenEvidence = useCallback((violation: any, url: string) => {
+  const handleOpenEvidence = useCallback((violation: any, url: string, originEl?: HTMLElement | null) => {
     const urls: string[] = (violation.evidenceUrls || []).filter(Boolean);
     const items: EvidenceItem[] = [];
     for (const u of urls) {
@@ -1891,9 +2660,17 @@ const PublicViolationReport = () => {
       window.open(url, "_blank", "noopener,noreferrer");
       return;
     }
+    let originRect: OriginRect | undefined;
+    if (originEl) {
+      const r = originEl.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0) {
+        originRect = { left: r.left, top: r.top, width: r.width, height: r.height };
+      }
+    }
     setViewer({
       items,
       index,
+      originRect,
       info: {
         student: displayStudentHeading(violation),
         className: violation.violatingClass,
@@ -2061,7 +2838,10 @@ const PublicViolationReport = () => {
 
       {/* ------------------------------ CONTENT ----------------------------- */}
       <main id="report-panel" role="tabpanel" aria-labelledby={`tab-${activeTab}`} className="mx-auto max-w-6xl px-3 py-4 sm:px-4">
-        <div key={activeTab} className="anim-tab">
+        <div
+          key={activeTab}
+          className={tabDir === "right" ? "anim-tab-right" : tabDir === "left" ? "anim-tab-left" : "anim-tab"}
+        >
           {settingMissing ? (
             <EmptyState
               icon={<Calendar className="h-7 w-7" />}
@@ -2081,6 +2861,7 @@ const PublicViolationReport = () => {
               refreshing={scoresRefreshing}
               gradeFilter={gradeFilter}
               setGradeFilter={setGradeFilter}
+              onSelectClass={handleJumpToClass}
             />
           ) : (
             <ClassSummaryTab
